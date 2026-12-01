@@ -537,18 +537,17 @@ final class SlideContentService: ObservableObject {
 
     // MARK: - Crypto (internal, for unit testing)
 
-    /// Encrypts `data` as `[24-byte header][ciphertext]` using an XChaCha20-Poly1305 secretstream —
-    /// the web's `encryptFile`, byte for byte.
+    /// Encrypts `data` as a NEB1 file body, as the web writes every body.
     ///
     /// Takes bytes rather than text because a presentation is a `.pptx` — a zip, which is not UTF-8
     /// and would not survive being carried through a `String`.
+    ///
+    /// Saves are NEB1 (`neutrino/agent_docs/chunked-file-encryption.md`, #350), which every client
+    /// reads through ``DriveFileCrypto/decrypt(_:dek:chunkSize:)``. `xcss` is no longer used; it stays
+    /// so the callers need not change.
     func encrypt(data: Data, dek: Bytes, xcss: SecretStream.XChaCha20Poly1305) throws -> Data {
-        guard let stream = xcss.initPush(secretKey: dek) else { throw SlideContentError.encryptionFailed }
-        let header = stream.header()
-        guard let cipher = stream.push(message: Array(data), tag: .FINAL) else {
-            throw SlideContentError.encryptionFailed
-        }
-        return Data(header + cipher)
+        do { return try DriveFileCrypto.encryptNEB1(data, dek: dek) }
+        catch { throw SlideContentError.encryptionFailed }
     }
 
     /// Reverses ``encrypt(data:dek:xcss:)``.
