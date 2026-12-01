@@ -54,14 +54,15 @@ final class SlideContentServiceTests: XCTestCase {
         XCTAssertThrowsError(try service.decrypt(data: damaged, dek: dek))
     }
 
-    func testCiphertextCarriesTheSecretstreamHeader() throws {
+    func testSavesAreNEB1() throws {
         let dek = Sodium().secretStream.xchacha20poly1305.key()
 
         let ciphertext = try service.encrypt(data: Data("x".utf8), dek: dek,
                                              xcss: Sodium().secretStream.xchacha20poly1305)
 
-        // 24-byte header plus the sealed message; the web client reads it the same way.
-        XCTAssertGreaterThan(ciphertext.count, 24)
+        // NEB1, the chunked format the web writes and every client reads (neutrino#350).
+        XCTAssertTrue(ciphertext.starts(with: DriveFileCrypto.neb1Magic))
+        XCTAssertEqual(try service.decrypt(data: ciphertext, dek: dek), Data("x".utf8))
     }
 
     func testDecryptingWithTheWrongKeyFails() throws {
