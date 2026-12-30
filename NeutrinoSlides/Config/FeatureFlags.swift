@@ -52,11 +52,5 @@ enum FeatureFlags {
     static let presenting: Bool = true
 
     /// Epic 20 — accepting inbound `https://www.getneutrino.app/open/slide/<id>` Universal Links.
-    ///
-    /// Off, and deliberately: the deployed `apple-app-site-association` still routes
-    /// `/open/slide/*` to `com.neutrino.drive`, so iOS does not hand those links to this app. The
-    /// router and the entitlement are in place, so turning this on is one line — but it has to be
-    /// sequenced with the AASA change in the server repo *and* the App Store release, or links
-    /// break for users who have Drive installed and this app not.
-    static let appLinks: Bool = false
+    static let appLinks: Bool = true
 }
