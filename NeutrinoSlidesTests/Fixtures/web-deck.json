@@ -1,0 +1,207 @@
+{
+ "slides": [
+  {
+   "id": "one",
+   "background": {
+    "type": "color",
+    "value": "#FFF"
+   },
+   "elements": [
+    {
+     "id": "title",
+     "type": "text",
+     "x": 8.3333,
+     "y": 10,
+     "w": 80,
+     "h": 20,
+     "content": "Q3 <results> & \"more\"\n\n  indented",
+     "style": {
+      "fontSize": 40,
+      "bold": true,
+      "italic": true,
+      "underline": true,
+      "strikethrough": true,
+      "color": "white",
+      "align": "center",
+      "fontFamily": "Inter, sans-serif",
+      "lineHeight": 1.4,
+      "spaceBefore": 6,
+      "spaceAfter": 3,
+      "listType": "bullet",
+      "backgroundColor": "rgba(0, 0, 0, 0.5)",
+      "shadow": true,
+      "shadowColor": "#112233"
+     },
+     "animation": {
+      "type": "fly-in",
+      "duration": 500,
+      "delay": 100,
+      "direction": "left"
+     }
+    },
+    {
+     "id": "box",
+     "type": "shape",
+     "shape": "star5",
+     "x": 10,
+     "y": 20,
+     "w": 30,
+     "h": 40,
+     "fill": "#4f46e5",
+     "stroke": "#1f2937",
+     "strokeWidth": 2,
+     "strokeDash": "8 4"
+    },
+    {
+     "id": "photo",
+     "type": "image",
+     "x": 5,
+     "y": 5,
+     "w": 20,
+     "h": 60,
+     "src": "neutrino-drive:abc",
+     "driveFileId": "abc",
+     "opacity": 0.8,
+     "tintColor": "#ff0000",
+     "tintStrength": 30,
+     "brightness": 10,
+     "contrast": -5,
+     "saturation": 20,
+     "warmth": 4,
+     "objectFit": "contain"
+    },
+    {
+     "id": "inline",
+     "type": "image",
+     "x": 5,
+     "y": 5,
+     "w": 20,
+     "h": 60,
+     "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR42mP8z8BQz0AEYBxVSF+FAEE2BP9SKQAAAABJRU5ErkJggg==",
+     "opacity": 0.8,
+     "tintColor": "#ff0000",
+     "tintStrength": 30,
+     "brightness": 10,
+     "contrast": -5,
+     "saturation": 20,
+     "warmth": 4,
+     "objectFit": "cover"
+    },
+    {
+     "id": "line",
+     "type": "line",
+     "x1": 90,
+     "y1": 10,
+     "x2": 20,
+     "y2": 70,
+     "stroke": "#ef4444",
+     "strokeWidth": 3,
+     "startArrow": "none",
+     "endArrow": "triangle"
+    },
+    {
+     "id": "video",
+     "type": "video",
+     "x": 1,
+     "y": 2,
+     "w": 30,
+     "h": 40,
+     "url": "https://youtu.be/x?a=1&b=2",
+     "autoplay": true,
+     "loop": false,
+     "muted": true,
+     "startSeconds": 4
+    },
+    {
+     "id": "sheet",
+     "type": "sheetEmbed",
+     "x": 50,
+     "y": 50,
+     "w": 40,
+     "h": 40,
+     "spreadsheetId": "s",
+     "sheetId": "0",
+     "namedRangeId": "r",
+     "cachedData": "[[\"Month\",1],[\"May\",null]]",
+     "cachedAt": null,
+     "title": "Sales"
+    },
+    {
+     "id": "diagram",
+     "type": "diagram",
+     "x": 1,
+     "y": 50,
+     "w": 30,
+     "h": 40,
+     "diagramId": "d",
+     "pageIndex": 1,
+     "shapeIds": [
+      "a"
+     ]
+    },
+    {
+     "id": "drawing",
+     "type": "drawing",
+     "x": 33,
+     "y": 50,
+     "w": 10,
+     "h": 40,
+     "drawingId": "g",
+     "title": "Sketch"
+    }
+   ],
+   "notes": "Say hello\n\nThen <wait>",
+   "transition": "cube"
+  },
+  {
+   "id": "two",
+   "background": {
+    "type": "gradient",
+    "value": "linear-gradient(135deg, #667eea 0%, #764ba2 100%)"
+   },
+   "elements": [],
+   "notes": "",
+   "transition": "none"
+  },
+  {
+   "id": "three",
+   "background": {
+    "type": "image",
+    "value": "neutrino-drive:bg",
+    "objectFit": "contain"
+   },
+   "elements": [],
+   "notes": "",
+   "transition": "fade"
+  },
+  {
+   "id": "four",
+   "background": {
+    "type": "image",
+    "value": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR42mP8z8BQz0AEYBxVSF+FAEE2BP9SKQAAAABJRU5ErkJggg=="
+   },
+   "elements": [],
+   "notes": "",
+   "transition": "slide-left"
+  }
+ ],
+ "theme": {
+  "name": "Dusk",
+  "primaryColor": "#112233",
+  "backgroundColor": "#fefefe",
+  "textColor": "#222222",
+  "accentColor": "#abcdef",
+  "fontFamily": "Georgia, serif",
+  "gradient": "linear-gradient(red, blue)",
+  "defaultTransition": "fade"
+ },
+ "master": {
+  "background": "#fafafa",
+  "titleFontSize": 44,
+  "titleBold": true,
+  "titleColor": "#111111",
+  "bodyFontSize": 20,
+  "bodyBold": false,
+  "bodyColor": "#333333"
+ }
+}

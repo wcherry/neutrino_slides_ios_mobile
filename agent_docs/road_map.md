@@ -11,8 +11,8 @@ This roadmap assumes:
 * Reuse Neutrino Drive as the storage layer (`?type=slide` already filters listings server-side).
 * Reuse the existing E2EE key model, key vault and key-import process.
 * Speak the *same file format* as the web app — a `.pptx` carrying the `SlidePresentation` shape in
-  `web/apps/web/src/app/(apps)/slides/editor/slideEditorTypes.ts` as its `neutrino/model.json`
-  part — readable in both directions, and losing nothing on a round trip through this app.
+  `web/apps/web/src/app/(apps)/slides/editor/slideEditorTypes.ts` as standard PowerPoint content. The
+  mapping is the web's `lib/ooxml/pptx/`, described in `neutrino/agent_docs/pptx-format.md`.
 * Follow the phased approach the sibling roadmaps use, so the app is usable early.
 
 ⸻

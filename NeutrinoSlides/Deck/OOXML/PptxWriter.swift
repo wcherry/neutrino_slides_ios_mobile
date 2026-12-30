@@ -6,20 +6,10 @@ import NeutrinoOOXML
 /// Renders a ``SlideDeck`` as the PresentationML half of a `.pptx` — the copy PowerPoint, Keynote
 /// and LibreOffice read.
 ///
-/// This is the counterpart of `pptxExport.ts`, and like it, it is deliberately the *lossy* half:
-/// ``PptxCodec`` packs the full model in beside it, so anything not written here still survives a
-/// save in Neutrino. What is written is what another tool can show — text with its run formatting,
-/// shapes, lines and arrows, pictures carried as bytes, solid, gradient and picture backgrounds,
-/// speaker notes, and the transitions PresentationML has a plain name for.
-///
-/// What is *not* written, and why:
-///
-/// - A `neutrino-drive:` or `http(s):` picture. The bytes live elsewhere, and fetching them is the
-///   download-and-decrypt path that is Epic 15. The web resolves Drive references before it writes;
-///   until this app can, those pictures are absent from the PowerPoint copy only.
-/// - Elements this app does not model (videos, live sheet embeds, diagrams). They have no OOXML
-///   form here and ride in the model untouched.
-/// - Flip, cube and gallery transitions, which only exist as PowerPoint 2010 extension elements.
+/// Text, shapes, lines, pictures, backgrounds, notes, transitions, the theme and the master are written as
+/// the PresentationML that means them. An embedded sheet is a table of the values it showed; a video is
+/// a black box that links to it; an embedded diagram or drawing is a box with its name. Everything else a
+/// deck holds goes in tags, which ``PptxTag`` explains.
 ///
 /// The output is deterministic: the same deck produces the same parts in the same order, which
 /// ``ZipArchive`` turns into the same bytes. That keeps a no-op save from looking like an edit.
@@ -39,38 +29,44 @@ enum PptxWriter {
 
     static func write(_ deck: SlideDeck) -> ZipArchive {
         var zip = ZipArchive()
-        var media = MediaStore()
+        let package = PackageParts(pictures: deck.pictures)
+        let master = deck.effectiveMaster
         var slideParts: [(xml: String, rels: String, notes: String?)] = []
 
         for (index, slide) in deck.slides.enumerated() {
-            let number = index + 1
-            var rels = Relationships()
-            rels.add(type: RelType.slideLayout, target: "../slideLayouts/slideLayout1.xml")
+            let part = SlideParts(package: package)
+            part.rels.add(type: RelType.slideLayout, target: "../slideLayouts/slideLayout1.xml")
             let hasNotes = !slide.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if hasNotes {
-                rels.add(type: RelType.notesSlide, target: "../notesSlides/notesSlide\(number).xml")
+                part.rels.add(type: RelType.notesSlide, target: "../notesSlides/notesSlide\(index + 1).xml")
             }
-            let xml = slideXML(slide, rels: &rels, media: &media)
-            slideParts.append((xml, rels.xml, hasNotes ? notesXML(slide.notes) : nil))
+            let xml = slideXML(slide, part)
+            slideParts.append((xml, part.rels.xml, hasNotes ? notesXML(slide.notes) : nil))
         }
+        var deckTag: PptxTag.Values = ["theme": .object(PptxTag.values(of: deck.theme))]
+        if let stored = deck.master { deckTag["master"] = .object(PptxTag.values(of: stored)) }
+        let deckTagName = package.addTag(deckTag)
 
-        zip.set(OOXMLPackage.contentTypesPart, text: contentTypes(slideParts: slideParts, media: media))
+        zip.set(OOXMLPackage.contentTypesPart, text: contentTypes(slideParts: slideParts, package: package))
         zip.set(OOXMLPackage.rootRelsPart, text: rootRels)
         zip.set(OOXMLPackage.corePropsPart, text: coreProps)
         zip.set(OOXMLPackage.appPropsPart, text: appProps(slideCount: slideParts.count))
         zip.set("ppt/presentation.xml", text: presentation(slideCount: slideParts.count))
-        zip.set("ppt/_rels/presentation.xml.rels", text: presentationRels(slideCount: slideParts.count))
+        zip.set("ppt/_rels/presentation.xml.rels",
+                text: presentationRels(slideCount: slideParts.count, tag: deckTagName))
         zip.set("ppt/presProps.xml", text: presProps)
         zip.set("ppt/viewProps.xml", text: viewProps)
         zip.set("ppt/tableStyles.xml", text: tableStyles)
-        zip.set("ppt/slideMasters/slideMaster1.xml", text: slideMaster)
+        zip.set("ppt/slideMasters/slideMaster1.xml", text: slideMaster(master))
         zip.set("ppt/slideMasters/_rels/slideMaster1.xml.rels", text: slideMasterRels)
-        zip.set("ppt/slideLayouts/slideLayout1.xml", text: slideLayout)
-        zip.set("ppt/slideLayouts/_rels/slideLayout1.xml.rels", text: slideLayoutRels)
+        for (index, layout) in layouts.enumerated() {
+            zip.set("ppt/slideLayouts/slideLayout\(index + 1).xml", text: slideLayout(layout))
+            zip.set("ppt/slideLayouts/_rels/slideLayout\(index + 1).xml.rels", text: slideLayoutRels)
+        }
         zip.set("ppt/notesMasters/notesMaster1.xml", text: notesMaster)
         zip.set("ppt/notesMasters/_rels/notesMaster1.xml.rels", text: notesMasterRels)
-        zip.set("ppt/theme/theme1.xml", text: theme(name: "Neutrino"))
-        zip.set("ppt/theme/theme2.xml", text: theme(name: "Neutrino Notes"))
+        zip.set("ppt/theme/theme1.xml", text: themeXML(deck.theme))
+        zip.set("ppt/theme/theme2.xml", text: themeXML(.default))
 
         for (index, part) in slideParts.enumerated() {
             let number = index + 1
@@ -82,69 +78,58 @@ enum PptxWriter {
                         text: notesSlideRels(slideNumber: number))
             }
         }
-        for item in media.items {
-            zip.set("ppt/media/\(item.fileName)", data: item.data)
+        for (index, tag) in package.tags.enumerated() {
+            zip.set("ppt/tags/tag\(index + 1).xml", text: XMLText.declaration
+                + "<p:tagLst \(namespaces)><p:tag name=\"\(PptxTag.name)\" val=\"\(XMLText.attributeValue(tag))\"/></p:tagLst>")
         }
+        for (picture, name) in package.media { zip.set("ppt/media/\(name)", data: picture.data) }
         return zip
     }
 
     // MARK: - Slide
 
-    private static func slideXML(_ slide: Slide, rels: inout Relationships,
-                                 media: inout MediaStore) -> String {
-        var shapes = ""
-        var nextID = 2
-        for element in slide.elements {
-            let id = nextID
-            switch element {
-            case .text(let text):
-                shapes += textShape(text, id: id)
-            case .shape(let shape):
-                shapes += autoShape(shape, id: id)
-            case .line(let line):
-                shapes += connector(line, id: id)
-            case .image(let image):
-                guard let embedded = media.add(dataURL: image.src) else { continue }
-                let rID = rels.add(type: RelType.image, target: "../media/\(embedded)")
-                shapes += picture(image, id: id, relationshipID: rID)
-            case .opaque:
-                continue
-            }
-            nextID += 1
+    private static func slideXML(_ slide: Slide, _ part: SlideParts) -> String {
+        let background = background(slide.background, part)
+        let shapes = slide.elements.map { elementXML($0, part) }.joined()
+
+        var kept = PptxTag.values(of: slide.background)
+        var tag: PptxTag.Values = ["id": .string(slide.id), "transition": .string(slide.transition)]
+        if slide.background.isImage {
+            let picture = part.picture(slide.background.value)
+            if picture.dataURL == slide.background.value { kept["value"] = nil }
+            tag["picture"] = .string(picture.hash)
         }
+        tag["background"] = .object(kept)
 
         return XMLText.declaration
-            + "<p:sld \(namespaces)><p:cSld>"
-            + background(slide.background, rels: &rels, media: &media)
-            + "<p:spTree>\(groupProperties)\(shapes)</p:spTree></p:cSld>"
-            + "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>"
+            + "<p:sld \(namespaces)><p:cSld>\(background)<p:spTree>\(groupProperties)\(shapes)</p:spTree>"
+            + customData(part.tag(tag))
+            + "</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>"
             + transition(slide.transition)
             + "</p:sld>"
     }
 
-    private static func background(_ background: SlideBackground, rels: inout Relationships,
-                                   media: inout MediaStore) -> String {
+    private static func customData(_ tag: String?) -> String {
+        tag.map { "<p:custDataLst><p:tags r:id=\"\($0)\"/></p:custDataLst>" } ?? ""
+    }
+
+    static func background(_ background: SlideBackground, _ part: SlideParts) -> String {
         let fill: String
         // The *value* decides, not the declared type: the web's `applyTheme` stores a gradient under
         // `type: "color"`, and the renderer on both clients paints whatever the value is.
-        if let gradient = CSSPaint.gradient(background.value) {
-            fill = gradientFill(gradient)
-        } else if background.isImage {
-            guard let embedded = media.add(dataURL: background.value) else { return "" }
-            let rID = rels.add(type: RelType.image, target: "../media/\(embedded)")
-            fill = "<a:blipFill dpi=\"0\" rotWithShape=\"1\"><a:blip r:embed=\"\(rID)\"/>"
-                + "<a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"
-        } else if let color = CSSPaint.color(background.value) {
-            fill = solidFill(color)
+        if background.isImage {
+            let picture = part.picture(background.value)
+            fill = "<a:blipFill dpi=\"0\" rotWithShape=\"1\"><a:blip r:embed=\"\(part.embed(picture))\"/>"
+                + stretch(picture, in: SlideFrame(x: 0, y: 0, w: 100, h: 100), fit: background.objectFit)
+                + "</a:blipFill>"
         } else {
-            return ""
+            fill = fillXML(background.value)
+            if fill == noFill { return "" }
         }
         return "<p:bg><p:bgPr>\(fill)<a:effectLst/></p:bgPr></p:bg>"
     }
 
-    /// PresentationML names for the transitions that have one in the base schema. The mapping is
-    /// the inverse of `parseTransition` in `pptxImport.ts`, so a deck read back without its model
-    /// arrives with the transition it left with.
+    /// Flip, cube and gallery came with PowerPoint 2010; an older one, or LibreOffice, fades instead.
     private static func transition(_ name: String) -> String {
         let body: String
         switch SlideTransition(rawValue: name) {
@@ -156,52 +141,88 @@ enum PptxWriter {
         case .pixelate:   body = "<p:checker/>"
         case .slideRight: body = "<p:push/>"
         case .slideLeft:  body = "<p:push dir=\"r\"/>"
+        case .flip:       return newerTransition("<p14:flip dir=\"r\"/>")
+        case .cube:       return newerTransition("<p14:prism/>")
+        case .gallery:    return newerTransition("<p14:gallery dir=\"l\"/>")
         default:          return ""
         }
         return "<p:transition>\(body)</p:transition>"
     }
 
-    // MARK: - Elements
-
-    private static func textShape(_ element: TextElement, id: Int) -> String {
-        let style = element.style
-        let boxFill = CSSPaint.color(style.backgroundColor).map(solidFill) ?? "<a:noFill/>"
-        let paragraphs = element.content
-            .components(separatedBy: "\n")
-            .enumerated()
-            .map { index, line in paragraph(line, style: style, isFirst: index == 0) }
-            .joined()
-
-        return "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"Text \(id)\"/>"
-            + "<p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>"
-            + "<p:spPr>\(transform(element.frame))<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>"
-            + "\(boxFill)</p:spPr>"
-            + "<p:txBody><a:bodyPr wrap=\"square\" rtlCol=\"0\"><a:noAutofit/></a:bodyPr><a:lstStyle/>"
-            + paragraphs
-            + "</p:txBody></p:sp>"
+    private static func newerTransition(_ body: String) -> String {
+        "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">"
+            + "<mc:Choice xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" Requires=\"p14\">"
+            + "<p:transition spd=\"slow\" p14:dur=\"1200\">\(body)</p:transition></mc:Choice>"
+            + "<mc:Fallback><p:transition spd=\"slow\"><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>"
     }
 
-    private static func paragraph(_ text: String, style: TextStyle, isFirst: Bool) -> String {
-        var attributes = ""
+    // MARK: - Elements
+
+    static func elementXML(_ element: SlideElement, _ part: SlideParts) -> String {
+        switch element {
+        case .text(let text):     return textShape(text, element, part)
+        case .shape(let shape):   return autoShape(shape, element, part)
+        case .line(let line):     return connector(line, element, part)
+        case .image(let image):   return picture(image, element, part)
+        case .opaque(let opaque): return opaqueShape(opaque, element, part)
+        }
+    }
+
+    /// What the tag keeps of an element. Its text is in the shape, and so are the bytes of its picture.
+    private static func tag(_ element: SlideElement, _ part: SlideParts, picture: PptxPicture? = nil) -> String {
+        var kept = PptxTag.values(of: element)
+        kept["content"] = nil
+        if let picture {
+            if kept["src"]?.stringValue == picture.dataURL { kept["src"] = nil }
+            kept["picture"] = .string(picture.hash)
+        }
+        return part.tag(kept).map { "<p:nvPr>\(customData($0))</p:nvPr>" } ?? "<p:nvPr/>"
+    }
+
+    private static let rectangle = "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>"
+    private static let noFill = "<a:noFill/>"
+    private static let noInsets = "wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" rtlCol=\"0\""
+
+    private static func textShape(_ text: TextElement, _ element: SlideElement, _ part: SlideParts) -> String {
+        let style = text.style
+        let id = part.nextID()
+        let boxFill = CSSPaint.color(style.backgroundColor).map(solidFill) ?? noFill
+        let lines = text.content.components(separatedBy: "\n")
+        let paragraphs = lines.enumerated().map { index, line in
+            paragraph(line, style: style, isFirst: index == 0, isLast: index == lines.count - 1)
+        }.joined()
+
+        return "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"Text \(id)\"/><p:cNvSpPr txBox=\"1\"/>"
+            + "\(tag(element, part))</p:nvSpPr><p:spPr>\(transform(text.frame))\(rectangle)\(boxFill)</p:spPr>"
+            + "<p:txBody><a:bodyPr \(noInsets)><a:noAutofit/></a:bodyPr><a:lstStyle/>\(paragraphs)</p:txBody></p:sp>"
+    }
+
+    /// A line at 100% in PowerPoint is about this many times the font size, which is what CSS counts in.
+    static let naturalLine = 1.2
+
+    private static func paragraph(_ text: String, style: TextStyle, isFirst: Bool, isLast: Bool) -> String {
+        var attributes: String
         switch style.align {
-        case "center":  attributes += " algn=\"ctr\""
-        case "right":   attributes += " algn=\"r\""
-        case "justify": attributes += " algn=\"just\""
-        default:        attributes += " algn=\"l\""
+        case "center":  attributes = " algn=\"ctr\""
+        case "right":   attributes = " algn=\"r\""
+        case "justify": attributes = " algn=\"just\""
+        default:        attributes = " algn=\"l\""
         }
         if style.isBulleted || style.isNumbered {
-            attributes += " marL=\"342900\" indent=\"-342900\""
+            let hang = Int((style.fontSize * 0.75 * emuPerPoint).rounded())
+            attributes += " marL=\"\(hang)\" indent=\"-\(hang)\""
         }
 
         var properties = ""
         if let lineHeight = style.lineHeight, lineHeight > 0 {
-            properties += "<a:lnSpc><a:spcPct val=\"\(Int((lineHeight * 100_000).rounded()))\"/></a:lnSpc>"
+            let percent = Int((lineHeight / naturalLine * 100_000).rounded())
+            properties += "<a:lnSpc><a:spcPct val=\"\(percent)\"/></a:lnSpc>"
         }
         if let before = style.spaceBefore, before > 0, !isFirst {
-            properties += "<a:spcBef><a:spcPts val=\"\(Int((before * 100).rounded()))\"/></a:spcBef>"
+            properties += "<a:spcBef><a:spcPts val=\"\(Int((before * 75).rounded()))\"/></a:spcBef>"
         }
-        if let after = style.spaceAfter, after > 0 {
-            properties += "<a:spcAft><a:spcPts val=\"\(Int((after * 100).rounded()))\"/></a:spcAft>"
+        if let after = style.spaceAfter, after > 0, !isLast {
+            properties += "<a:spcAft><a:spcPts val=\"\(Int((after * 75).rounded()))\"/></a:spcAft>"
         }
         if style.isBulleted {
             properties += "<a:buFont typeface=\"Arial\"/><a:buChar char=\"\u{2022}\"/>"
@@ -223,55 +244,63 @@ enum PptxWriter {
     /// The attributes and children an `a:rPr` (or `a:endParaRPr`) carries for `style`.
     ///
     /// Font size: the deck stores CSS pixels and PowerPoint hundredths of a point — the same 0.75
-    /// factor `pptxExport.ts` applies, and the inverse of the importer's 1.333.
+    /// factor the web's `write.ts` applies.
     private static func runPropertiesXML(_ style: TextStyle) -> (attributes: String, children: String) {
         let size = min(400_000, max(100, Int((style.fontSize * 0.75 * 100).rounded())))
-        var attributes = " lang=\"en-US\" sz=\"\(size)\""
-        if style.bold { attributes += " b=\"1\"" }
-        if style.italic { attributes += " i=\"1\"" }
+        var attributes = " lang=\"en-US\" sz=\"\(size)\" b=\"\(style.bold ? 1 : 0)\" i=\"\(style.italic ? 1 : 0)\""
         if style.underline { attributes += " u=\"sng\"" }
         if style.isStrikethrough { attributes += " strike=\"sngStrike\"" }
         attributes += " dirty=\"0\""
 
         var children = ""
         if let color = CSSPaint.color(style.color) { children += solidFill(color) }
-        let face = XMLText.attributeValue(style.fontFamily)
-        children += "<a:latin typeface=\"\(face)\"/><a:cs typeface=\"\(face)\"/>"
+        if style.shadow == true, let color = CSSPaint.color(style.shadowColor ?? "rgba(0,0,0,0.5)") {
+            children += "<a:effectLst><a:outerShdw blurRad=\"38100\" dist=\"26940\" dir=\"2700000\" algn=\"tl\""
+                + " rotWithShape=\"0\">\(colorXML(color))</a:outerShdw></a:effectLst>"
+        }
+        let face = XMLText.attributeValue(firstFamily(style.fontFamily))
+        if !face.isEmpty {
+            children += ["latin", "ea", "cs"].map { "<a:\($0) typeface=\"\(face)\"/>" }.joined()
+        }
         return (attributes, children)
     }
 
-    private static func autoShape(_ element: ShapeElement, id: Int) -> String {
-        let fill: String
-        if let gradient = CSSPaint.gradient(element.fill) {
-            fill = gradientFill(gradient)
-        } else if let color = CSSPaint.color(element.fill) {
-            fill = solidFill(color)
-        } else {
-            fill = "<a:noFill/>"
-        }
-        let geometry = presetGeometry[element.shape] ?? "rect"
+    /// `Inter, sans-serif` is a list of choices; PowerPoint takes one name.
+    static func firstFamily(_ css: String) -> String {
+        (css.components(separatedBy: ",").first ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " '\""))
+    }
+
+    private static func fillXML(_ css: String) -> String {
+        if let gradient = CSSPaint.gradient(css) { return gradientFill(gradient) }
+        return CSSPaint.color(css).map(solidFill) ?? noFill
+    }
+
+    private static func autoShape(_ shape: ShapeElement, _ element: SlideElement, _ part: SlideParts) -> String {
+        let id = part.nextID()
         // PowerPoint has one chevron, pointing right; a left one is that, mirrored.
-        let flip = element.shape == "chevron-l" ? " flipH=\"1\"" : ""
-        return "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"Shape \(id)\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"
-            + "<p:spPr>\(transform(element.frame, attributes: flip))"
-            + "<a:prstGeom prst=\"\(geometry)\"><a:avLst/></a:prstGeom>\(fill)"
-            + outline(color: element.stroke, width: element.strokeWidth, dash: element.strokeDash)
+        let flip = shape.shape == "chevron-l" ? " flipH=\"1\"" : ""
+        return "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"Shape \(id)\"/><p:cNvSpPr/>\(tag(element, part))</p:nvSpPr>"
+            + "<p:spPr>\(transform(shape.frame, attributes: flip))"
+            + "<a:prstGeom prst=\"\(presetGeometry[shape.shape] ?? "rect")\"><a:avLst/></a:prstGeom>\(fillXML(shape.fill))"
+            + outline(color: shape.stroke, width: shape.strokeWidth, dash: shape.strokeDash)
             + "</p:spPr></p:sp>"
     }
 
-    private static func connector(_ element: LineElement, id: Int) -> String {
+    private static func connector(_ line: LineElement, _ element: SlideElement, _ part: SlideParts) -> String {
+        let id = part.nextID()
         // An OOXML line is a box plus two flips: it runs from the box's top-left to its bottom-right
         // unless flipped. Which corner each endpoint is in is therefore what the flips encode.
         var flips = ""
-        if element.x1 > element.x2 { flips += " flipH=\"1\"" }
-        if element.y1 > element.y2 { flips += " flipV=\"1\"" }
-        let ends = arrowEnd("headEnd", element.startArrow) + arrowEnd("tailEnd", element.endArrow)
+        if line.x1 > line.x2 { flips += " flipH=\"1\"" }
+        if line.y1 > line.y2 { flips += " flipV=\"1\"" }
+        let ends = arrowEnd("headEnd", line.startArrow) + arrowEnd("tailEnd", line.endArrow)
+        let x = emu(min(line.x1, line.x2), of: slideWidth), y = emu(min(line.y1, line.y2), of: slideHeight)
+        let cx = emu(abs(line.x2 - line.x1), of: slideWidth), cy = emu(abs(line.y2 - line.y1), of: slideHeight)
 
-        return "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"\(id)\" name=\"Line \(id)\"/><p:cNvCxnSpPr/><p:nvPr/>"
-            + "</p:nvCxnSpPr><p:spPr>\(transform(element.frame, attributes: flips))"
-            + "<a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom>"
-            + outline(color: element.stroke, width: max(element.strokeWidth, 0.5),
-                      dash: element.strokeDash, ends: ends)
+        return "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"\(id)\" name=\"Line \(id)\"/><p:cNvCxnSpPr/>"
+            + "\(tag(element, part))</p:nvCxnSpPr><p:spPr><a:xfrm\(flips)><a:off x=\"\(x)\" y=\"\(y)\"/>"
+            + "<a:ext cx=\"\(cx)\" cy=\"\(cy)\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom>"
+            + outline(color: line.stroke, width: max(line.strokeWidth, 0.5), dash: line.strokeDash, ends: ends)
             + "</p:spPr></p:cxnSp>"
     }
 
@@ -283,30 +312,116 @@ enum PptxWriter {
         }
     }
 
-    private static func picture(_ element: ImageElement, id: Int, relationshipID: String) -> String {
-        let alpha = element.opacity < 1
-            ? "<a:alphaModFix amt=\"\(Int((max(0, element.opacity) * 100_000).rounded()))\"/>"
-            : ""
+    private static func picture(_ image: ImageElement, _ element: SlideElement, _ part: SlideParts) -> String {
+        let id = part.nextID()
+        let picture = part.picture(image.src)
+        var effects = ""
+        if image.opacity < 1 {
+            effects += "<a:alphaModFix amt=\"\(Int((max(0, image.opacity) * 100_000).rounded()))\"/>"
+        }
+        if image.brightness != 0 || image.contrast != 0 {
+            effects += "<a:lum bright=\"\(Int((image.brightness * 1000).rounded()))\""
+                + " contrast=\"\(Int((image.contrast * 1000).rounded()))\"/>"
+        }
         return "<p:pic><p:nvPicPr><p:cNvPr id=\"\(id)\" name=\"Picture \(id)\"/>"
-            + "<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"
-            + "<p:blipFill><a:blip r:embed=\"\(relationshipID)\">\(alpha)</a:blip>"
-            + "<a:stretch><a:fillRect/></a:stretch></p:blipFill>"
-            + "<p:spPr>\(transform(element.frame))<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>"
-            + "</p:pic>"
+            + "<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr>\(tag(element, part, picture: picture))</p:nvPicPr>"
+            + "<p:blipFill><a:blip r:embed=\"\(part.embed(picture))\">\(effects)</a:blip>"
+            + "\(stretch(picture, in: image.frame, fit: image.objectFit))</p:blipFill>"
+            + "<p:spPr>\(transform(image.frame))\(rectangle)</p:spPr></p:pic>"
+    }
+
+    /// A picture in its box: `cover` cuts off what does not fit, `contain` leaves a margin.
+    private static func stretch(_ picture: PptxPicture, in box: SlideFrame, fit: String?) -> String {
+        let whole = "<a:stretch><a:fillRect/></a:stretch>"
+        guard fit != "fill", picture.width > 0, picture.height > 0, box.w > 0, box.h > 0 else { return whole }
+        let ratio = (picture.width / picture.height) / (box.w * Double(slideWidth) / (box.h * Double(slideHeight)))
+        let side = Int(((1 - min(ratio, 1 / ratio)) * 50_000).rounded())
+        guard side > 0 else { return whole }
+        let leftAndRight = " l=\"\(side)\" r=\"\(side)\"", topAndBottom = " t=\"\(side)\" b=\"\(side)\""
+        if fit == "contain" {
+            return "<a:stretch><a:fillRect\(ratio > 1 ? topAndBottom : leftAndRight)/></a:stretch>"
+        }
+        return "<a:srcRect\(ratio > 1 ? leftAndRight : topAndBottom)/>\(whole)"
+    }
+
+    /// Something PowerPoint has no form for, as what stands in for it there.
+    private static func opaqueShape(_ opaque: OpaqueElement, _ element: SlideElement, _ part: SlideParts) -> String {
+        guard let frame = opaque.frame else { return "" }
+        let title = opaque.values["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        switch opaque.kind {
+        case "video":
+            let url = opaque.values["url"]?.stringValue ?? ""
+            let isLink = url.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil
+            return standIn(element, frame, "\u{25B6} \(url)", part, fill: "000000", ink: "FFFFFF", link: isLink ? url : nil)
+        case "sheetEmbed":
+            let rows = (opaque.values["cachedData"]?.stringValue)
+                .flatMap { try? JSONDecoder().decode([[JSONValue]].self, from: Data($0.utf8)) } ?? []
+            let columns = min(26, rows.map(\.count).max() ?? 0)
+            return columns > 0 ? table(rows, columns: columns, element, frame, part)
+                : standIn(element, frame, title ?? "Spreadsheet", part)
+        default:
+            return standIn(element, frame, title ?? opaque.displayName, part)
+        }
+    }
+
+    private static func standIn(_ element: SlideElement, _ frame: SlideFrame, _ label: String, _ part: SlideParts,
+                                fill: String = "F9FAFB", ink: String = "6B7280", link: String? = nil) -> String {
+        let id = part.nextID()
+        let click = link.map { "<a:hlinkClick r:id=\"\(part.link($0))\"/>" } ?? ""
+        return "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"Embed \(id)\">\(click)</p:cNvPr><p:cNvSpPr/>"
+            + "\(tag(element, part))</p:nvSpPr><p:spPr>\(transform(frame))\(rectangle)"
+            + "\(solidFill(.init(hex: fill, alpha: 1)))\(outline(color: "#d1d5db", width: 0.75, dash: nil))</p:spPr>"
+            + "<p:txBody><a:bodyPr \(noInsets) anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p>"
+            + "<a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en-US\" sz=\"1200\" dirty=\"0\">\(solidFill(.init(hex: ink, alpha: 1)))"
+            + "</a:rPr><a:t>\(XMLText.escape(label))</a:t></a:r></a:p></p:txBody></p:sp>"
+    }
+
+    private static func table(_ rows: [[JSONValue]], columns: Int, _ element: SlideElement, _ frame: SlideFrame,
+                              _ part: SlideParts) -> String {
+        let id = part.nextID()
+        let rowHeight = 14 * Int(emuPerPoint)
+        let shown = rows.prefix(max(1, emu(frame.h, of: slideHeight) / rowHeight))
+        let rule = solidFill(.init(hex: "D1D5DB", alpha: 1))
+        let properties = "<a:tcPr marL=\"36000\" marR=\"36000\" marT=\"0\" marB=\"0\" anchor=\"ctr\">"
+            + ["L", "R", "T", "B"].map { "<a:ln\($0) w=\"6350\">\(rule)</a:ln\($0)>" }.joined()
+            + "\(solidFill(.init(hex: "FFFFFF", alpha: 1)))</a:tcPr>"
+        func cell(_ value: JSONValue?) -> String {
+            let text: String
+            switch value {
+            case .string(let string): text = string
+            case .number(let number): text = number == number.rounded() ? String(format: "%.0f", number) : "\(number)"
+            case .bool(let bool):     text = "\(bool)"
+            default:                  text = ""
+            }
+            let run = "lang=\"en-US\" sz=\"800\" dirty=\"0\""
+            let body = text.isEmpty ? "<a:endParaRPr \(run)/>"
+                : "<a:r><a:rPr \(run)>\(solidFill(.init(hex: "1F2937", alpha: 1)))</a:rPr><a:t>\(XMLText.escape(text))</a:t></a:r>"
+            return "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>\(body)</a:p></a:txBody>\(properties)</a:tc>"
+        }
+        let grid = String(repeating: "<a:gridCol w=\"\(emu(frame.w, of: slideWidth) / columns)\"/>", count: columns)
+        let body = shown.map { row in
+            "<a:tr h=\"\(rowHeight)\">\((0..<columns).map { cell($0 < row.count ? row[$0] : nil) }.joined())</a:tr>"
+        }.joined()
+        return "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"\(id)\" name=\"Sheet \(id)\"/><p:cNvGraphicFramePr>"
+            + "<a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr>\(tag(element, part))</p:nvGraphicFramePr>"
+            + "<p:xfrm>\(offsetAndExtent(frame))</p:xfrm><a:graphic>"
+            + "<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/>"
+            + "<a:tblGrid>\(grid)</a:tblGrid>\(body)</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
     }
 
     // MARK: - DrawingML pieces
 
     /// `a:xfrm` for a box in canvas percent.
     private static func transform(_ frame: SlideFrame, attributes: String = "") -> String {
-        let x = emu(frame.x, of: slideWidth)
-        let y = emu(frame.y, of: slideHeight)
-        let cx = max(1, emu(frame.w, of: slideWidth))
-        let cy = max(1, emu(frame.h, of: slideHeight))
-        return "<a:xfrm\(attributes)><a:off x=\"\(x)\" y=\"\(y)\"/><a:ext cx=\"\(cx)\" cy=\"\(cy)\"/></a:xfrm>"
+        "<a:xfrm\(attributes)>\(offsetAndExtent(frame))</a:xfrm>"
     }
 
-    private static func emu(_ percent: Double, of extent: Int) -> Int {
+    private static func offsetAndExtent(_ frame: SlideFrame) -> String {
+        "<a:off x=\"\(emu(frame.x, of: slideWidth))\" y=\"\(emu(frame.y, of: slideHeight))\"/>"
+            + "<a:ext cx=\"\(max(1, emu(frame.w, of: slideWidth)))\" cy=\"\(max(1, emu(frame.h, of: slideHeight)))\"/>"
+    }
+
+    static func emu(_ percent: Double, of extent: Int) -> Int {
         guard percent.isFinite else { return 0 }
         return Int((percent / 100 * Double(extent)).rounded())
     }
@@ -337,15 +452,18 @@ enum PptxWriter {
         guard width > 0, let stroke = CSSPaint.color(color) else {
             return "<a:ln><a:noFill/></a:ln>"
         }
-        let dashXML = (dash?.isEmpty == false) ? "<a:prstDash val=\"dash\"/>" : ""
+        // A pattern that starts with a short stroke is dots.
+        let dashXML = dash.flatMap { $0.isEmpty ? nil : $0 }.map { pattern in
+            let first = pattern.split(whereSeparator: { " ,".contains($0) }).first.flatMap { Double($0) } ?? 8
+            return "<a:prstDash val=\"\(first <= 3 ? "sysDot" : "dash")\"/>"
+        } ?? ""
         // The deck's stroke width is what pptxgenjs is handed as points and what the importer reads
         // back as `w / 12700`, so it is converted as points here too.
         let w = Int((width * emuPerPoint).rounded())
         return "<a:ln w=\"\(w)\">\(solidFill(stroke))\(dashXML)\(ends)</a:ln>"
     }
 
-    /// The inverse of `PRST_GEOM_MAP` in `pptxImport.ts`. Where the importer folds several
-    /// PowerPoint stars onto `star5`, this writes `star5` — the shape the deck actually holds.
+    /// `PRESET` in the web's `mapping.ts`.
     static let presetGeometry: [String: String] = [
         "rect": "rect", "rounded-rect": "roundRect", "circle": "ellipse",
         "triangle": "triangle", "right-triangle": "rtTriangle",
@@ -365,8 +483,8 @@ enum PptxWriter {
 
     // MARK: - Notes
 
-    /// A notes page. The slide-image placeholder comes first because readers — the web's
-    /// `pptxImport.ts` among them — skip the first shape and take the notes from the next.
+    /// A notes page. The slide-image placeholder comes first because older
+    /// readers skip the first shape and take the notes from the next.
     private static func notesXML(_ notes: String) -> String {
         let paragraphs = notes.components(separatedBy: "\n").map { line in
             line.isEmpty
@@ -395,7 +513,7 @@ enum PptxWriter {
     // MARK: - Package parts
 
     private static func contentTypes(slideParts: [(xml: String, rels: String, notes: String?)],
-                                     media: MediaStore) -> String {
+                                     package: PackageParts) -> String {
         let pml = "application/vnd.openxmlformats-officedocument.presentationml"
         var overrides = [
             ("/ppt/presentation.xml", "\(pml).presentation.main+xml"),
@@ -403,13 +521,18 @@ enum PptxWriter {
             ("/ppt/viewProps.xml", "\(pml).viewProps+xml"),
             ("/ppt/tableStyles.xml", "\(pml).tableStyles+xml"),
             ("/ppt/slideMasters/slideMaster1.xml", "\(pml).slideMaster+xml"),
-            ("/ppt/slideLayouts/slideLayout1.xml", "\(pml).slideLayout+xml"),
             ("/ppt/notesMasters/notesMaster1.xml", "\(pml).notesMaster+xml"),
             ("/ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml"),
             ("/ppt/theme/theme2.xml", "application/vnd.openxmlformats-officedocument.theme+xml"),
             ("/docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml"),
             ("/docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml"),
         ]
+        for index in layouts.indices {
+            overrides.append(("/ppt/slideLayouts/slideLayout\(index + 1).xml", "\(pml).slideLayout+xml"))
+        }
+        for index in package.tags.indices {
+            overrides.append(("/ppt/tags/tag\(index + 1).xml", "\(pml).tags+xml"))
+        }
         for (index, part) in slideParts.enumerated() {
             overrides.append(("/ppt/slides/slide\(index + 1).xml", "\(pml).slide+xml"))
             if part.notes != nil {
@@ -421,7 +544,9 @@ enum PptxWriter {
             ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
             ("xml", "application/xml"),
         ]
-        for (ext, type) in media.extensions { defaults.append((ext, type)) }
+        for (picture, _) in package.media where !defaults.contains(where: { $0.0 == picture.fileExtension }) {
+            defaults.append((picture.fileExtension, picture.mimeType))
+        }
 
         return XMLText.declaration
             + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
@@ -464,12 +589,13 @@ enum PptxWriter {
             + "<p:sldIdLst>\(slides)</p:sldIdLst>"
             + "<p:sldSz cx=\"\(slideWidth)\" cy=\"\(slideHeight)\"/>"
             + "<p:notesSz cx=\"6858000\" cy=\"9144000\"/>"
+            + customData("rId\(firstSlideRelationship + slideCount)")
             + "</p:presentation>"
     }
 
     private static let firstSlideRelationship = 7
 
-    private static func presentationRels(slideCount: Int) -> String {
+    private static func presentationRels(slideCount: Int, tag: String) -> String {
         var rels = Relationships()
         rels.add(type: RelType.slideMaster, target: "slideMasters/slideMaster1.xml")  // rId1
         rels.add(type: RelType.notesMaster, target: "notesMasters/notesMaster1.xml")  // rId2
@@ -480,6 +606,7 @@ enum PptxWriter {
         for index in 0..<slideCount {
             rels.add(type: RelType.slide, target: "slides/slide\(index + 1).xml")
         }
+        rels.add(type: RelType.tags, target: "tags/\(tag)")
         return rels.xml
     }
 
@@ -496,25 +623,65 @@ enum PptxWriter {
         + " accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\""
         + " accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\""
 
-    private static let slideMaster = XMLText.declaration
-        + "<p:sldMaster \(namespaces)><p:cSld>"
-        + "<p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg>"
-        + "<p:spTree>\(groupProperties)</p:spTree></p:cSld>"
-        + "<p:clrMap \(colorMap)/>"
-        + "<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst>"
-        + "</p:sldMaster>"
+    private static func placeholder(_ id: Int, _ name: String, _ ph: String, _ frame: SlideFrame?, _ prompt: String) -> String {
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"\(id)\" name=\"\(name)\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr>"
+            + "<p:nvPr><p:ph \(ph)/></p:nvPr></p:nvSpPr><p:spPr>\(frame.map { transform($0) + rectangle } ?? "")</p:spPr>"
+            + "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>\(prompt)</a:t></a:r>"
+            + "<a:endParaRPr lang=\"en-US\"/></a:p></p:txBody></p:sp>"
+    }
+
+    /// Layouts for a slide added in PowerPoint. Ours all use the blank one: every element places itself.
+    private static let layouts: [(name: String, type: String, shapes: String)] = [
+        ("Blank", "blank", ""),
+        ("Title Slide", "title",
+         placeholder(2, "Title 1", "type=\"ctrTitle\"", SlideFrame(x: 10, y: 30, w: 80, h: 20), "Click to add title")
+            + placeholder(3, "Subtitle 2", "type=\"subTitle\" idx=\"1\"", SlideFrame(x: 15, y: 55, w: 70, h: 15),
+                          "Click to add subtitle")),
+        ("Title and Content", "obj",
+         placeholder(2, "Title 1", "type=\"title\"", nil, "Click to add title")
+            + placeholder(3, "Content Placeholder 2", "idx=\"1\"", nil, "Click to add text")),
+    ]
+
+    static func slideMaster(_ master: SlideMaster) -> String {
+        func style(_ size: Double, _ bold: Bool, _ css: String) -> String {
+            "<a:defRPr sz=\"\(Int((size * 75).rounded()))\" b=\"\(bold ? 1 : 0)\" kern=\"1200\">"
+                + (CSSPaint.color(css).map(solidFill) ?? "")
+                + "<a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr>"
+        }
+        let background = CSSPaint.color(master.background).map(solidFill)
+            ?? "<a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill>"
+        let title = style(master.titleFontSize, master.titleBold, master.titleColor)
+        let body = (1...5).map { level in
+            "<a:lvl\(level)pPr marL=\"\(level * 228_600)\" indent=\"-228600\" algn=\"l\"><a:buFont typeface=\"Arial\"/>"
+                + "<a:buChar char=\"\u{2022}\"/>\(style(master.bodyFontSize, master.bodyBold, master.bodyColor))</a:lvl\(level)pPr>"
+        }.joined()
+        let layoutIDs = layouts.indices.map { "<p:sldLayoutId id=\"\(2_147_483_649 + $0)\" r:id=\"rId\($0 + 1)\"/>" }.joined()
+        return XMLText.declaration
+            + "<p:sldMaster \(namespaces)><p:cSld><p:bg><p:bgPr>\(background)<a:effectLst/></p:bgPr></p:bg>"
+            + "<p:spTree>\(groupProperties)"
+            + placeholder(2, "Title Placeholder 1", "type=\"title\"", SlideFrame(x: 8, y: 6, w: 84, h: 16), "Click to add title")
+            + placeholder(3, "Text Placeholder 2", "type=\"body\" idx=\"1\"", SlideFrame(x: 8, y: 26, w: 84, h: 64),
+                          "Click to add text")
+            + "</p:spTree></p:cSld><p:clrMap \(colorMap)/><p:sldLayoutIdLst>\(layoutIDs)</p:sldLayoutIdLst>"
+            + "<p:txStyles><p:titleStyle><a:lvl1pPr algn=\"l\"><a:buNone/>\(title)</a:lvl1pPr></p:titleStyle>"
+            + "<p:bodyStyle>\(body)</p:bodyStyle><p:otherStyle/></p:txStyles></p:sldMaster>"
+    }
 
     private static var slideMasterRels: String {
         var rels = Relationships()
-        rels.add(type: RelType.slideLayout, target: "../slideLayouts/slideLayout1.xml")
+        for index in layouts.indices {
+            rels.add(type: RelType.slideLayout, target: "../slideLayouts/slideLayout\(index + 1).xml")
+        }
         rels.add(type: RelType.theme, target: "../theme/theme1.xml")
         return rels.xml
     }
 
-    private static let slideLayout = XMLText.declaration
-        + "<p:sldLayout \(namespaces) type=\"blank\" preserve=\"1\"><p:cSld name=\"Blank\">"
-        + "<p:spTree>\(groupProperties)</p:spTree></p:cSld>"
-        + "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"
+    private static func slideLayout(_ layout: (name: String, type: String, shapes: String)) -> String {
+        XMLText.declaration
+            + "<p:sldLayout \(namespaces) type=\"\(layout.type)\" preserve=\"1\"><p:cSld name=\"\(layout.name)\">"
+            + "<p:spTree>\(groupProperties)\(layout.shapes)</p:spTree></p:cSld>"
+            + "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"
+    }
 
     private static var slideLayoutRels: String {
         var rels = Relationships()
@@ -534,34 +701,32 @@ enum PptxWriter {
         return rels.xml
     }
 
-    /// A complete Office theme. Every element here is required by the schema — a theme missing its
-    /// format scheme is one PowerPoint offers to repair — even though the slides never refer to it:
-    /// every colour and font they use is written out explicitly.
-    private static func theme(name: String) -> String {
-        func system(_ key: String, _ name: String, _ last: String) -> String {
-            "<a:\(key)><a:sysClr val=\"\(name)\" lastClr=\"\(last)\"/></a:\(key)>"
+    /// A complete Office theme with the deck's colours and font in it. Every list here is one the schema
+    /// requires: a theme missing its format scheme is one PowerPoint offers to repair.
+    static func themeXML(_ theme: SlideTheme) -> String {
+        func rgb(_ key: String, _ css: String, _ otherwise: String = "") -> String {
+            "<a:\(key)><a:srgbClr val=\"\(CSSPaint.color(css)?.hex ?? otherwise)\"/></a:\(key)>"
         }
-        func rgb(_ key: String, _ hex: String) -> String {
-            "<a:\(key)><a:srgbClr val=\"\(hex)\"/></a:\(key)>"
+        let family = firstFamily(theme.fontFamily)
+        let face = XMLText.attributeValue(family.isEmpty ? "Inter" : family)
+        func fonts(_ key: String) -> String {
+            "<a:\(key)><a:latin typeface=\"\(face)\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:\(key)>"
         }
-        func fonts(_ key: String, _ latin: String) -> String {
-            "<a:\(key)><a:latin typeface=\"\(latin)\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:\(key)>"
-        }
+        let name = XMLText.attributeValue(theme.name.isEmpty ? "Neutrino" : theme.name)
         let placeholderFill = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>"
         let line = "<a:ln w=\"6350\">\(placeholderFill)</a:ln>"
         let effect = "<a:effectStyle><a:effectLst/></a:effectStyle>"
 
         return XMLText.declaration
             + "<a:theme xmlns:a=\"\(OOXMLNamespace.a)\" name=\"\(name)\"><a:themeElements>"
-            + "<a:clrScheme name=\"Neutrino\">"
-            + system("dk1", "windowText", "000000") + system("lt1", "window", "FFFFFF")
-            + rgb("dk2", "1F2937") + rgb("lt2", "F3F4F6")
-            + rgb("accent1", "6366F1") + rgb("accent2", "8B5CF6") + rgb("accent3", "EC4899")
-            + rgb("accent4", "F59E0B") + rgb("accent5", "10B981") + rgb("accent6", "3B82F6")
-            + rgb("hlink", "2563EB") + rgb("folHlink", "7C3AED")
-            + "</a:clrScheme>"
-            + "<a:fontScheme name=\"Neutrino\">" + fonts("majorFont", "Inter") + fonts("minorFont", "Inter")
-            + "</a:fontScheme>"
+            + "<a:clrScheme name=\"\(name)\">"
+            + rgb("dk1", theme.textColor, "1F2937") + rgb("lt1", theme.backgroundColor, "FFFFFF")
+            + rgb("dk2", theme.textColor, "1F2937") + rgb("lt2", "#f3f4f6")
+            + rgb("accent1", theme.primaryColor, "4F46E5") + rgb("accent2", theme.accentColor, "818CF8")
+            + rgb("accent3", "#ec4899") + rgb("accent4", "#f59e0b")
+            + rgb("accent5", "#10b981") + rgb("accent6", "#3b82f6")
+            + rgb("hlink", "#2563eb") + rgb("folHlink", "#7c3aed")
+            + "</a:clrScheme><a:fontScheme name=\"\(name)\">\(fonts("majorFont"))\(fonts("minorFont"))</a:fontScheme>"
             + "<a:fmtScheme name=\"Neutrino\">"
             + "<a:fillStyleLst>\(placeholderFill)\(placeholderFill)\(placeholderFill)</a:fillStyleLst>"
             + "<a:lnStyleLst>\(line)\(line)\(line)</a:lnStyleLst>"
@@ -572,7 +737,7 @@ enum PptxWriter {
 
     // MARK: - Shared fragments
 
-    private static let namespaces = "xmlns:a=\"\(OOXMLNamespace.a)\" xmlns:r=\"\(OOXMLNamespace.r)\""
+    static let namespaces = "xmlns:a=\"\(OOXMLNamespace.a)\" xmlns:r=\"\(OOXMLNamespace.r)\""
         + " xmlns:p=\"\(PresentationNamespace.p)\""
 
     private static let groupProperties =
@@ -602,19 +767,21 @@ enum RelType {
     static let presProps = "\(base)/presProps"
     static let viewProps = "\(base)/viewProps"
     static let tableStyles = "\(base)/tableStyles"
+    static let tags = "\(base)/tags"
+    static let hyperlink = "\(base)/hyperlink"
 }
 
 // MARK: - Relationships
 
 /// One `.rels` part being built, numbering its ids in the order relationships are added.
-private struct Relationships {
+struct Relationships {
 
-    private var entries: [(id: String, type: String, target: String)] = []
+    private var entries: [(id: String, type: String, target: String, isExternal: Bool)] = []
 
     @discardableResult
-    mutating func add(type: String, target: String) -> String {
+    mutating func add(type: String, target: String, isExternal: Bool = false) -> String {
         let id = "rId\(entries.count + 1)"
-        entries.append((id, type, target))
+        entries.append((id, type, target, isExternal))
         return id
     }
 
@@ -622,53 +789,62 @@ private struct Relationships {
         XMLText.declaration
             + "<Relationships xmlns=\"\(OOXMLNamespace.packageRels)\">"
             + entries.map {
-                "<Relationship Id=\"\($0.id)\" Type=\"\($0.type)\" Target=\"\(XMLText.attributeValue($0.target))\"/>"
+                "<Relationship Id=\"\($0.id)\" Type=\"\($0.type)\" Target=\"\(XMLText.attributeValue($0.target))\""
+                    + ($0.isExternal ? " TargetMode=\"External\"/>" : "/>")
             }.joined()
             + "</Relationships>"
     }
 }
 
-// MARK: - MediaStore
+// MARK: - Parts being written
 
-/// The pictures a deck embeds, deduplicated: a logo on every slide is stored once.
-private struct MediaStore {
+/// What the whole package gathers while its slides are written: the pictures, each stored once however
+/// often it is used, and the tags.
+final class PackageParts {
+    let pictures: DeckPictures
+    private(set) var media: [(picture: PptxPicture, name: String)] = []
+    private(set) var tags: [String] = []
 
-    struct Item {
-        let fileName: String
-        let data: Data
-    }
+    init(pictures: DeckPictures) { self.pictures = pictures }
 
-    private(set) var items: [Item] = []
-    private var bySource: [String: String] = [:]
-    /// Extension → content type, in the order first seen, for `[Content_Types].xml`.
-    private(set) var extensions: [(String, String)] = []
-
-    /// Stores the picture in a `data:` URL and returns its file name under `ppt/media/`, or nil when
-    /// `source` is not a `data:` URL this can decode.
-    mutating func add(dataURL source: String) -> String? {
-        if let existing = bySource[source] { return existing }
-        guard let (mime, data) = Self.decode(source),
-              let ext = Self.fileExtensions[mime] else { return nil }
-        let name = "image\(items.count + 1).\(ext)"
-        items.append(Item(fileName: name, data: data))
-        bySource[source] = name
-        if !extensions.contains(where: { $0.0 == ext }) { extensions.append((ext, mime)) }
+    func mediaName(_ picture: PptxPicture) -> String {
+        if let known = media.first(where: { $0.picture == picture }) { return known.name }
+        let name = "image\(media.count + 1).\(picture.fileExtension)"
+        media.append((picture, name))
         return name
     }
 
-    private static let fileExtensions = [
-        "image/png": "png", "image/jpeg": "jpeg", "image/jpg": "jpeg", "image/gif": "gif",
-        "image/bmp": "bmp", "image/tiff": "tiff", "image/svg+xml": "svg", "image/webp": "webp",
-    ]
+    func addTag(_ values: PptxTag.Values) -> String {
+        tags.append(PptxTag.json(values))
+        return "tag\(tags.count).xml"
+    }
+}
 
-    private static func decode(_ source: String) -> (String, Data)? {
-        guard source.hasPrefix("data:"), let comma = source.firstIndex(of: ",") else { return nil }
-        let header = source[source.index(source.startIndex, offsetBy: 5)..<comma]
-        let parts = header.split(separator: ";").map(String.init)
-        guard let mime = parts.first?.lowercased(), parts.contains("base64"),
-              let data = Data(base64Encoded: String(source[source.index(after: comma)...]),
-                              options: .ignoreUnknownCharacters) else { return nil }
-        return (mime, data)
+/// The same for one slide: its relationships and the ids of its shapes.
+final class SlideParts {
+    var rels = Relationships()
+    private let package: PackageParts?
+    private var lastID = 1
+
+    /// Without a package nothing is kept: ``PptxReader`` writes a remembered element that way, to compare.
+    init(package: PackageParts?) { self.package = package }
+
+    func nextID() -> Int {
+        lastID += 1
+        return lastID
+    }
+
+    func picture(_ source: String) -> PptxPicture { package?.pictures[source] ?? .missing }
+
+    func embed(_ picture: PptxPicture) -> String {
+        guard let package else { return "r" }
+        return rels.add(type: RelType.image, target: "../media/\(package.mediaName(picture))")
+    }
+
+    func link(_ url: String) -> String { rels.add(type: RelType.hyperlink, target: url, isExternal: true) }
+
+    func tag(_ values: PptxTag.Values) -> String? {
+        package.map { rels.add(type: RelType.tags, target: "../tags/\($0.addTag(values))") }
     }
 }
 

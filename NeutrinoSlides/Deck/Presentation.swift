@@ -981,6 +981,9 @@ struct SlideDeck: Hashable {
     /// Top-level keys this app does not model, preserved for the reason ``JSONValue`` exists.
     var unknownFields: UnknownFields
 
+    /// The pictures this deck refers to, as they were in the file. Not part of the model's JSON.
+    var pictures = DeckPictures()
+
     init(slides: [Slide] = [], theme: SlideTheme = .default, master: SlideMaster? = nil,
          unknownFields: UnknownFields = UnknownFields()) {
         self.slides = slides

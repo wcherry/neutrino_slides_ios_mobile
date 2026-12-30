@@ -9,18 +9,13 @@ import NeutrinoOOXML
 /// extension rides on the Drive file's *name* so a download lands on disk as something the operating
 /// system can open, and every other office suite opens one directly.
 ///
-/// ## Two copies of one deck
+/// ## Two copies of one deck, for now
 ///
-/// What the web editor can *write* as PresentationML is a lossy projection of what it can hold —
-/// themes, transitions it has no OOXML name for, gradient fills, anything a later release adds. So
-/// a package carries both halves, exactly as `web/apps/web/src/lib/ooxmlContainer.ts` lays it out:
-///
-/// - the PresentationML parts, the interoperable copy PowerPoint and Keynote read;
-/// - one extra part, ``modelPart``, holding the editor's own full-fidelity ``SlideDeck`` JSON.
-///
-/// On open the model wins, so nothing is lost across a save in either Neutrino client. When it is
-/// missing — a deck made in PowerPoint, or one PowerPoint re-saved, since it drops parts it does not
-/// recognise — ``PptxReader`` parses the slides instead. That path is correct, just lossy.
+/// The slides themselves hold the whole deck (``PptxWriter``, ``PptxReader``). A second copy, the deck's
+/// JSON in ``modelPart``, is still written for the Neutrino apps that were released before that and read
+/// nothing else. It wins on open while nothing has changed the package since it was written, which is
+/// also how a deck saved by one of those apps keeps everything it holds: the next save here writes it
+/// into the slides.
 ///
 /// A tool that *kept* the part while rewriting the slides would be worse than one that dropped it:
 /// a stale model would quietly overwrite the outside edit. ``digest(of:)`` closes that off — it
@@ -55,7 +50,10 @@ enum PptxCodec {
     /// the slide parts. Throws only when the bytes are not a package at all.
     static func decode(_ data: Data) throws -> SlideDeck {
         let zip = try ZipArchive(data: data)
-        if let model = model(in: zip) { return model }
+        if var model = model(in: zip) {
+            model.pictures = PptxReader.pictures(in: zip)
+            return model
+        }
         return PptxReader.read(zip)
     }
 
