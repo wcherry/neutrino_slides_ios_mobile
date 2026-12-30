@@ -69,8 +69,7 @@ final class PptxCodecTests: XCTestCase {
 
         let decoded = try PptxCodec.decode(PptxCodec.encode(deck))
 
-        // Everything — the opaque embed, the Drive picture this codec cannot embed, the cube
-        // transition PresentationML has no plain name for — because the model is what is read back.
+        // Everything: the opaque embed, the Drive picture this app can't fetch, the cube transition.
         XCTAssertEqual(decoded, deck)
     }
 
@@ -80,19 +79,20 @@ final class PptxCodecTests: XCTestCase {
         XCTAssertEqual(try PptxCodec.encode(richDeck()), try PptxCodec.encode(richDeck()))
     }
 
-    func testTheModelEnvelopeIsTheShapeTheWebReads() throws {
-        let zip = try ZipArchive(data: PptxCodec.encode(richDeck()))
-        let raw = try XCTUnwrap(zip.data(for: "neutrino/model.json"))
-        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    func testADeckFromBeforeOpensCompleteAndLosesItsSecondCopyOnSave() throws {
+        // Its slides held less than its model did.
+        var plainer = richDeck()
+        plainer.slides[0].elements.removeAll()
+        plainer.theme = .default
+        var zip = PptxWriter.write(plainer)
+        try PptxCodec.pack(richDeck(), into: &zip)
 
-        XCTAssertEqual(envelope["version"] as? Int, 1)
-        XCTAssertEqual(envelope["app"] as? String, "slides")
-        XCTAssertEqual((envelope["digest"] as? String)?.count, 16)
-        // A string of JSON, which the web hands to `JSON.parse`.
-        let model = try XCTUnwrap(envelope["model"] as? String)
-        XCTAssertEqual(SlideDeck.decode(from: Data(model.utf8)), richDeck())
-        // `.json` has to be declared, or the package is malformed.
-        XCTAssertTrue(zip.text(for: "[Content_Types].xml")?.contains("Extension=\"json\"") == true)
+        let opened = try PptxCodec.decode(zip.serialized())
+        XCTAssertEqual(opened, richDeck())
+
+        let saved = try PptxCodec.encode(opened)
+        XCTAssertFalse(try ZipArchive(data: saved).contains(PptxCodec.modelPart))
+        XCTAssertEqual(try PptxCodec.decode(saved), richDeck())
     }
 
     func testTheDigestMatchesTheWebImplementation() throws {
@@ -118,7 +118,7 @@ final class PptxCodecTests: XCTestCase {
     // MARK: - When the model is not trusted
 
     func testAModelWhosePackageWasEditedElsewhereIsIgnored() throws {
-        var zip = try ZipArchive(data: PptxCodec.encode(richDeck()))
+        var zip = try ZipArchive(data: PptxCodec.encodeWithModel(richDeck()))
         // What PowerPoint keeping the part while rewriting a slide would look like.
         let slide = try XCTUnwrap(zip.text(for: "ppt/slides/slide1.xml"))
         zip.set("ppt/slides/slide1.xml",
@@ -131,22 +131,11 @@ final class PptxCodecTests: XCTestCase {
     }
 
     func testAnotherEditorsModelIsIgnored() throws {
-        var zip = try ZipArchive(data: PptxCodec.encode(richDeck()))
+        var zip = try ZipArchive(data: PptxCodec.encodeWithModel(richDeck()))
         let raw = try XCTUnwrap(zip.text(for: "neutrino/model.json"))
         zip.set("neutrino/model.json", text: raw.replacingOccurrences(of: "\"slides\"", with: "\"docs\""))
 
         XCTAssertNil(PptxCodec.model(in: zip))
-    }
-
-    func testPackingTwiceReplacesTheModelRatherThanAddingOne() throws {
-        var zip = PptxWriter.write(richDeck())
-        try PptxCodec.pack(richDeck(), into: &zip)
-        try PptxCodec.pack(richDeck(), into: &zip)
-
-        XCTAssertEqual(zip.names.filter { $0 == "neutrino/model.json" }.count, 1)
-        XCTAssertEqual(zip.text(for: "[Content_Types].xml")?
-            .components(separatedBy: "Extension=\"json\"").count, 2)
-        XCTAssertNotNil(PptxCodec.model(in: zip))
     }
 
     // MARK: - The PresentationML half
@@ -185,10 +174,8 @@ final class PptxCodecTests: XCTestCase {
         // As the web writes it: the Drive picture's bytes are in the package.
         deck.pictures.bySource["neutrino-drive:file-9"] = PptxPicture(dataURL: Self.gifDataURL)
 
-        for hasModel in [true, false] {
-            var zip = try ZipArchive(data: PptxCodec.encode(deck))
-            if !hasModel { zip.remove(PptxCodec.modelPart) }
-            let opened = try PptxCodec.decode(zip.serialized())
+        for file in try [PptxCodec.encodeWithModel(deck), PptxCodec.encode(deck)] {
+            let opened = try PptxCodec.decode(file)
             XCTAssertEqual(opened, deck)
 
             let saved = try ZipArchive(data: PptxCodec.encode(opened))
@@ -215,12 +202,8 @@ final class PptxCodecTests: XCTestCase {
 
     // MARK: - Reading a deck with no model
 
-    /// The writer's own output, stripped of the model — what a Neutrino deck looks like after a trip
-    /// through PowerPoint.
     private func modelLess(_ deck: SlideDeck) throws -> SlideDeck {
-        var zip = PptxWriter.write(deck)
-        zip.remove("neutrino/model.json")
-        return try PptxCodec.decode(zip.serialized())
+        try PptxCodec.decode(PptxCodec.encode(deck))
     }
 
     private func withoutTags(_ deck: SlideDeck) throws -> ZipArchive {
@@ -492,4 +475,47 @@ private extension String {
     func leftPadded(to length: Int) -> String {
         String(repeating: "0", count: max(0, length - count)) + self
     }
+}
+
+// MARK: - Files from before
+
+/// What the app wrote before the slides held everything: the deck's JSON beside them.
+private extension PptxCodec {
+    static func encodeWithModel(_ deck: SlideDeck) throws -> Data {
+        var zip = PptxWriter.write(deck)
+        try pack(deck, into: &zip)
+        return try zip.serialized()
+    }
+
+    /// Adds the model part to `zip`, replacing any already there.
+    ///
+    /// The `.json` content type is declared *before* the digest is taken: the digest has to cover the
+    /// package as it will be stored, or every read would see a mismatch and throw away the model
+    /// this just wrote.
+    static func pack(_ deck: SlideDeck, into zip: inout ZipArchive) throws {
+        zip.remove(modelPart)
+        if let types = zip.text(for: OOXMLPackage.contentTypesPart),
+           types.range(of: "Extension=\"json\"", options: .caseInsensitive) == nil,
+           let open = types.range(of: "<Types\\b[^>]*>", options: .regularExpression) {
+            var declared = types
+            declared.insert(contentsOf: jsonContentType, at: open.upperBound)
+            zip.set(OOXMLPackage.contentTypesPart, text: declared)
+        }
+
+        let envelope: [String: Any] = [
+            "version": 1,
+            "app": modelApp,
+            "digest": digest(of: zip),
+            // A *string* of JSON, not a nested object: the envelope holds the same serialisation the
+            // editors stored before OOXML, and the web reads it back with `JSON.parse(model)`.
+            "model": String(decoding: try deck.encoded(), as: UTF8.self),
+        ]
+        let data = try JSONSerialization.data(withJSONObject: envelope,
+                                              options: [.sortedKeys, .withoutEscapingSlashes])
+        zip.set(modelPart, data: data)
+    }
+
+    /// `[Content_Types].xml` must give every extension in the package a content type, or the
+    /// package is malformed and PowerPoint offers to repair it.
+    private static let jsonContentType = "<Default Extension=\"json\" ContentType=\"application/json\"/>"
 }
