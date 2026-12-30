@@ -48,7 +48,7 @@ struct ContentView: View {
     private var tabs: some View {
         TabView(selection: $selectedTab) {
             NavigationStack(path: $homePath) {
-                SlideBrowserView(section: .home)
+                HomeView()
                     // Only the deep link pushes by value; the browser's own rows push their
                     // destination view directly.
                     .navigationDestination(for: SlideItem.self) { item in

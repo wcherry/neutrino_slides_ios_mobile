@@ -179,6 +179,21 @@ final class SlidesDriveService: ObservableObject {
         return SlideItem(file: file)
     }
 
+    /// Every presentation this account can open, in whatever folder, and those shared with it.
+    func allPresentations() async throws -> [SlideItem] {
+        struct Page: Decodable { let files: [APIFileResponse] }
+        let size = 200
+        var items: [SlideItem] = []
+        while true {
+            let page: Page = try await get("/api/v1/drive/files?type=\(Self.typeFilter)&orderBy=createdAt"
+                                           + "&direction=desc&limit=\(size)&offset=\(items.count)")
+            items += page.files.map { SlideItem(file: $0) }
+            if page.files.count < size { break }
+        }
+        let shared: APISharedWithMeResponse = try await get("/api/v1/drive/shared-with-me?type=\(Self.typeFilter)")
+        return items + shared.files.map { SlideItem(sharedFile: $0) }
+    }
+
     // MARK: - Loading
 
     /// Loads one section. `parentID` applies to Home only.
