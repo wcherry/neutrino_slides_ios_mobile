@@ -127,7 +127,8 @@ final class DeckEditorModel: ObservableObject {
 
     var theme: SlideTheme { deck?.theme ?? .default }
 
-    var master: SlideMaster { deck?.effectiveMaster ?? .default }
+    /// The one new text is written in: see ``SlideDeck/masterForNewText``.
+    var master: SlideMaster { deck?.masterForNewText ?? .default }
 
     var currentSlide: Slide? {
         guard slides.indices.contains(selectedSlideIndex) else { return nil }
@@ -297,7 +298,7 @@ final class DeckEditorModel: ObservableObject {
     /// Epic 8 — applying a layout **replaces** the slide's elements, as it does on the web.
     func applyLayout(_ layout: SlideLayout) {
         guard isEditable, let deck else { return }
-        let elements = layout.makeElements(deck.theme, deck.effectiveMaster)
+        let elements = layout.makeElements(deck.theme, deck.masterForNewText)
         editCurrentSlide(name: "Apply Layout", selection: .clear) { $0.elements = elements }
     }
 
