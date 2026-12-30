@@ -182,6 +182,21 @@ struct StoredSlideTheme: Decodable, Identifiable, Hashable {
     }
 }
 
+// MARK: - New text
+
+extension SlideDeck {
+
+    /// The master, with the theme's text colour where nobody chose one: the usual dark title can't be
+    /// read on a dark theme. `masterForNewText` in the web's `slideEditorConstants.ts`.
+    var masterForNewText: SlideMaster {
+        var master = effectiveMaster
+        guard theme.textColor.lowercased() != SlideMaster.default.titleColor else { return master }
+        if master.titleColor == SlideMaster.default.titleColor { master.titleColor = theme.textColor }
+        if master.bodyColor == SlideMaster.default.bodyColor { master.bodyColor = theme.textColor }
+        return master
+    }
+}
+
 // MARK: - ThemeApplication
 
 /// Applying a theme to a whole deck.

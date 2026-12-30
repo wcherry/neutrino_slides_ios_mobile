@@ -267,6 +267,14 @@ final class PptxCodecTests: XCTestCase {
         }
     }
 
+    /// The same deck as the Android app writes it (`FIXTURES=<folder>` on its core tests makes the file).
+    func testReadsWhatAndroidWrites() throws {
+        let bundle = Bundle(for: Self.self)
+        let pptx = try Data(contentsOf: XCTUnwrap(bundle.url(forResource: "android-deck", withExtension: "pptx")))
+        let json = try Data(contentsOf: XCTUnwrap(bundle.url(forResource: "web-deck", withExtension: "json")))
+        XCTAssertEqual(try PptxCodec.decode(pptx), try JSONDecoder().decode(SlideDeck.self, from: json))
+    }
+
     func testWithoutItsModelADeckReadsBackFromItsSlides() throws {
         XCTAssertEqual(try modelLess(richDeck()), richDeck(), "nothing is lost")
 
