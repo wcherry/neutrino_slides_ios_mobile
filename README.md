@@ -39,6 +39,8 @@ Signed-in, the app is a Drive browser plus a deck editor:
   lines and arrows. Add, duplicate, delete and reorder slides; ten layouts; undo and redo.
 - **Design** — the theme gallery (the account's own themes plus built-ins), per-slide backgrounds
   (colour, preset or custom gradient, image), transitions, and the slide master.
+- **Versions** — save one with a name, look through the earlier ones and bring one back.
+- **Offline** — recently opened decks are kept, encrypted, and open read-only without a connection.
 - **Present** — full screen, transitions, speaker notes, optional auto-advance, and the screen held
   awake for as long as the deck is playing.
 
@@ -76,11 +78,8 @@ to the format, add it to the round-trip fixture too.
 
 Phase 1 is complete: the shell, the account, Drive integration, the canvas, editing, slide
 management, text formatting, design and presenter mode. A presentation is stored as a real `.pptx`,
-the same package the web writes, so it opens in PowerPoint and Keynote too. Sharing, search, offline
-and version history are next; see `agent_docs/road_map.md` for the epic list and the reasoning.
+the same package the web writes, so it opens in PowerPoint and Keynote too. Sharing and search are next; see `agent_docs/road_map.md` for the epic list and the reasoning.
 
 Universal Links are implemented but switched off (`FeatureFlags.appLinks`): the deployed
 `apple-app-site-association` still routes `/open/slide/*` to Neutrino Drive, and moving it has to be
 sequenced with the App Store release.
-
-The app icon is a placeholder in the brand's colours — replace it before shipping.

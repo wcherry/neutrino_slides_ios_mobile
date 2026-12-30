@@ -115,7 +115,7 @@ final class SlideContentService: ObservableObject {
 
     // MARK: - Private
 
-    private static let sodium = Sodium()
+    static let sodium = Sodium()
 
     /// The secretstream header is 24 bytes and prefixes every ciphertext this app writes.
     private static let secretStreamHeaderSize = 24
@@ -127,11 +127,11 @@ final class SlideContentService: ObservableObject {
 
     private var baseURL: String { AuthService.baseURL }
 
-    private static let decoder: JSONDecoder = DriveDate.makeDecoder(convertFromSnakeCase: true)
+    static let decoder: JSONDecoder = DriveDate.makeDecoder(convertFromSnakeCase: true)
 
     /// The multipart filename a save is sent under. The server does not key off it; the web sends
     /// the deck's own file name, and a `.pptx` name keeps the part self-describing either way.
-    private static let contentFileName = "presentation.pptx"
+    static let contentFileName = "presentation.pptx"
 
     // MARK: - Init
 
@@ -641,9 +641,9 @@ final class SlideContentService: ObservableObject {
         }
     }
 
-    // MARK: - HTTP
+    // MARK: - HTTP (shared with this service's extensions)
 
-    private func authorizedToken() async throws -> String {
+    func authorizedToken() async throws -> String {
         await authService?.refreshTokenIfNeeded()
         guard let token = KeychainService.load(forKey: AuthService.accessTokenKey) else {
             throw SlideContentError.notAuthenticated
@@ -651,7 +651,7 @@ final class SlideContentService: ObservableObject {
         return token
     }
 
-    private func makeRequest(method: String, path: String, token: String) throws -> URLRequest {
+    func makeRequest(method: String, path: String, token: String) throws -> URLRequest {
         guard let url = URL(string: baseURL + path) else {
             throw SlideContentError.serverError(statusCode: 0)
         }
@@ -661,7 +661,7 @@ final class SlideContentService: ObservableObject {
         return request
     }
 
-    private func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await session.data(for: request, retry: .default)
         } catch {
@@ -669,7 +669,7 @@ final class SlideContentService: ObservableObject {
         }
     }
 
-    private func upload(_ request: URLRequest, body: Data) async throws -> (Data, URLResponse) {
+    func upload(_ request: URLRequest, body: Data) async throws -> (Data, URLResponse) {
         do {
             return try await session.upload(for: request, from: body)
         } catch {
@@ -677,14 +677,14 @@ final class SlideContentService: ObservableObject {
         }
     }
 
-    private static func checkStatus(_ response: URLResponse) throws {
+    static func checkStatus(_ response: URLResponse) throws {
         try checkStatus(response, data: nil)
     }
 
     /// `data` is the response body, when the caller has it. A 409 is only reported as a version
     /// conflict when the body says so — Drive uses 409 for other things too, and treating those as
     /// "your edit is stale" would tell the user to reload over a fault reloading cannot fix.
-    private static func checkStatus(_ response: URLResponse, data: Data?) throws {
+    static func checkStatus(_ response: URLResponse, data: Data?) throws {
         guard let http = response as? HTTPURLResponse else {
             throw SlideContentError.serverError(statusCode: 0)
         }
