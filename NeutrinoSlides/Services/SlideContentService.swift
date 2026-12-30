@@ -718,7 +718,7 @@ final class SlideContentService: ObservableObject {
 
     /// Returns nil when the file has no key ref yet — a 404 here means "not encrypted *yet*", which
     /// is a normal state for a file the server created and nobody has opened.
-    private func fetchSealedDEK(fileID: String, token: String) async throws -> SealedFileKey? {
+    func fetchSealedDEK(fileID: String, token: String) async throws -> SealedFileKey? {
         let request = try makeRequest(method: "GET", path: "/api/v1/drive/files/\(fileID)/key", token: token)
         let (data, response) = try await self.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode == 404 { return nil }

@@ -43,6 +43,7 @@ struct DeckEditorView: View {
     @State private var showTextFormat = false
     @State private var showPresenter = false
     @State private var showVersions = false
+    @State private var showSharing = false
     @State private var asksForVersionName = false
     @State private var versionName = ""
 
@@ -144,6 +145,7 @@ struct DeckEditorView: View {
                     model.saveIfNeeded()
                 }
             }
+            .sheet(isPresented: $showSharing) { ShareSheet(item: item) }
             .sheet(isPresented: $showVersions) { VersionHistoryView(model: model) }
             .alert("Save Version", isPresented: $asksForVersionName) {
                 TextField("Name", text: $versionName)
@@ -455,6 +457,13 @@ struct DeckEditorView: View {
     @ViewBuilder
     private var fileMenu: some View {
         Section {
+            if model.isOwner {
+                Button {
+                    showSharing = true
+                } label: {
+                    Label("Share\u{2026}", systemImage: "person.badge.plus")
+                }
+            }
             Button {
                 showRename = true
             } label: {
@@ -476,7 +485,7 @@ struct DeckEditorView: View {
             } label: {
                 Label("Save Version\u{2026}", systemImage: "bookmark")
             }
-            if model.canSeeVersions {
+            if model.isOwner {
                 Button {
                     showVersions = true
                 } label: {

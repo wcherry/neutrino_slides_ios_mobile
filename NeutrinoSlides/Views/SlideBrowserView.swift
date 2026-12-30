@@ -27,6 +27,7 @@ struct SlideBrowserView: View {
     @State private var showCreateFolder = false
     @State private var renameTarget: SlideItem?
     @State private var moveTarget: SlideItem?
+    @State private var shareTarget: SlideItem?
     @State private var isWorking = false
     @State private var actionError: String?
 
@@ -66,6 +67,7 @@ struct SlideBrowserView: View {
         .sheet(item: $moveTarget) { item in
             MoveSheet(item: item)
         }
+        .sheet(item: $shareTarget) { ShareSheet(item: $0) }
         .alert("Something went wrong",
                isPresented: Binding(get: { actionError != nil },
                                     set: { if !$0 { actionError = nil } })) {
@@ -127,6 +129,15 @@ struct SlideBrowserView: View {
             // Drive scopes rename, move, star and trash to the owner; offering them on somebody
             // else's presentation would only produce a 403.
             if !item.isShared {
+                if item.isNativeDeck {
+                    Button {
+                        shareTarget = item
+                    } label: {
+                        Label("Share\u{2026}", systemImage: "person.badge.plus")
+                    }
+                    .disabled(!networkMonitor.isOnline)
+                }
+
                 Button {
                     driveService.setStarred(itemID: item.id, isStarred: !item.isStarred)
                 } label: {
