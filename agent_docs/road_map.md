@@ -136,7 +136,7 @@ Phase 3 — later
 | Epic | What | Notes |
 | --- | --- | --- |
 | 19 | Live sheet embeds and diagram elements rendered for real | Both are preserved today; rendering one means pulling in another app's format |
-| 20 | Universal Links (`/open/slide/<id>`) | Router and entitlement are in place and tested; `FeatureFlags.appLinks` is off until the deployed `apple-app-site-association` routes `/open/slide/*` here instead of to Drive, sequenced with the App Store release |
+| 20 | Universal Links (`/open/slide/<id>`) | Done. The server's `static/apple-app-site-association` names this app first and Drive after it, so a phone without Slides opens the presentation in Drive |
 | 21 | Creating and editing themes rather than only applying them | `SlideThemeService` reads `/api/v1/slides/themes`; writing is a web feature today |
 | 23 | AI: authoring help, image search, autoformat | Needs the user's provider credentials on the device |
 | 25 | Collaboration: presence and live co-editing | The web app buffers content until a peer joins; matching that is a project of its own |
