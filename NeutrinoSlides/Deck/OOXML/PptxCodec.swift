@@ -9,22 +9,12 @@ import NeutrinoOOXML
 /// extension rides on the Drive file's *name* so a download lands on disk as something the operating
 /// system can open, and every other office suite opens one directly.
 ///
-/// ## Two copies of one deck, for now
+/// ## Decks from before the slides held everything
 ///
-/// The slides themselves hold the whole deck (``PptxWriter``, ``PptxReader``). A second copy, the deck's
-/// JSON in ``modelPart``, is still written for the Neutrino apps that were released before that and read
-/// nothing else. It wins on open while nothing has changed the package since it was written, which is
-/// also how a deck saved by one of those apps keeps everything it holds: the next save here writes it
-/// into the slides.
-///
-/// A tool that *kept* the part while rewriting the slides would be worse than one that dropped it:
-/// a stale model would quietly overwrite the outside edit. ``digest(of:)`` closes that off — it
-/// fingerprints every other part at save time, and a model whose digest no longer matches the
-/// package it sits in is ignored exactly as if it were absent.
-///
-/// Unlike the spreadsheet codec, slides has not yet moved off the model part on the web, so this
-/// writes one as well as reading it. Leaving it out would make every save from a phone strip the
-/// deck's theme and transitions for the web.
+/// The slides hold the whole deck (``PptxWriter``, ``PptxReader``). A file saved before that has it only
+/// as JSON, in ``modelPart``. That is read, and counts while nothing has changed the package since it was
+/// written, which ``digest(of:)`` tells: otherwise a stale copy would overwrite an edit made elsewhere.
+/// The next save writes everything into the slides and leaves the part out.
 enum PptxCodec {
 
     // MARK: - Identity
@@ -35,7 +25,7 @@ enum PptxCodec {
 
     static let fileExtension = "pptx"
 
-    /// The part holding the editor's own model. Not an OOXML part — see above.
+    /// The part that held the editor's own model — see above.
     static let modelPart = "neutrino/model.json"
 
     /// The `app` a model envelope must name to be this app's. A `.docx` from before the docs
@@ -63,44 +53,10 @@ enum PptxCodec {
 
     // MARK: - Writing
 
-    /// Renders `deck` as `.pptx` bytes, with the model packed in beside the slides.
+    /// Renders `deck` as `.pptx` bytes.
     static func encode(_ deck: SlideDeck) throws -> Data {
-        var zip = PptxWriter.write(deck)
-        try pack(deck, into: &zip)
-        return try zip.serialized()
+        try PptxWriter.write(deck).serialized()
     }
-
-    /// Adds the model part to `zip`, replacing any already there.
-    ///
-    /// The `.json` content type is declared *before* the digest is taken: the digest has to cover the
-    /// package as it will be stored, or every read would see a mismatch and throw away the model
-    /// this just wrote.
-    static func pack(_ deck: SlideDeck, into zip: inout ZipArchive) throws {
-        zip.remove(modelPart)
-        if let types = zip.text(for: OOXMLPackage.contentTypesPart),
-           types.range(of: "Extension=\"json\"", options: .caseInsensitive) == nil,
-           let open = types.range(of: "<Types\\b[^>]*>", options: .regularExpression) {
-            var declared = types
-            declared.insert(contentsOf: jsonContentType, at: open.upperBound)
-            zip.set(OOXMLPackage.contentTypesPart, text: declared)
-        }
-
-        let envelope: [String: Any] = [
-            "version": 1,
-            "app": modelApp,
-            "digest": digest(of: zip),
-            // A *string* of JSON, not a nested object: the envelope holds the same serialisation the
-            // editors stored before OOXML, and the web reads it back with `JSON.parse(model)`.
-            "model": String(decoding: try deck.encoded(), as: UTF8.self),
-        ]
-        let data = try JSONSerialization.data(withJSONObject: envelope,
-                                              options: [.sortedKeys, .withoutEscapingSlashes])
-        zip.set(modelPart, data: data)
-    }
-
-    /// `[Content_Types].xml` must give every extension in the package a content type, or the
-    /// package is malformed and PowerPoint offers to repair it.
-    private static let jsonContentType = "<Default Extension=\"json\" ContentType=\"application/json\"/>"
 
     /// A valid one-slide `.pptx` — what a newly created presentation holds from its first save.
     static func emptyPresentation() throws -> Data {

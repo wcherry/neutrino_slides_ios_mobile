@@ -968,8 +968,7 @@ struct SlideMaster: Codable, Hashable {
 /// A whole presentation: the `{"slides":[…],"theme":{…}}` model both editors hold.
 ///
 /// This is the contract with the web app, so both directions matter — see ``decode(from:)``. On
-/// Drive it is stored inside a `.pptx` (``PptxCodec``), as the package's `neutrino/model.json` part
-/// beside the slides PowerPoint reads; ``packaged()`` and ``decodePackage(from:)`` are that layer.
+/// Drive it is stored as a `.pptx` (``PptxCodec``); ``packaged()`` and ``decodePackage(from:)`` are that layer.
 struct SlideDeck: Hashable {
 
     var slides: [Slide]
