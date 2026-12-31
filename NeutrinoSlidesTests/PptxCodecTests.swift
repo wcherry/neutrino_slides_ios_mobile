@@ -21,7 +21,8 @@ final class PptxCodecTests: XCTestCase {
                              listType: "bullet")))
         let shape = SlideElement.shape(ShapeElement(
             id: "s1", shape: "hexagon", frame: SlideFrame(x: 5, y: 60, w: 20, h: 25),
-            fill: "rgba(16, 185, 129, 0.5)", stroke: "#065f46", strokeWidth: 3, strokeDash: "8 4"))
+            fill: "rgba(16, 185, 129, 0.5)", stroke: "#065f46", strokeWidth: 3, strokeDash: "8 4",
+            animation: ElementAnimation(type: "zoom", duration: 400, delay: 0)))
         let chevron = SlideElement.shape(ShapeElement(
             id: "s2", shape: "chevron-l", frame: SlideFrame(x: 30, y: 60, w: 10, h: 10),
             fill: "#ef4444"))
@@ -58,6 +59,8 @@ final class PptxCodecTests: XCTestCase {
     /// A 1×1 red PNG.
     private static let pngDataURL = "data:image/png;base64,"
         + "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+
+    private static let gifDataURL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 
     // MARK: - The model round trip
 
@@ -177,14 +180,23 @@ final class PptxCodecTests: XCTestCase {
         }
     }
 
-    func testOnlyBytesThisAppHoldsAreEmbedded() throws {
-        let zip = try ZipArchive(data: PptxCodec.encode(richDeck()))
+    func testAPictureThisAppCannotFetchIsWrittenBackAsItWasInTheFile() throws {
+        var deck = richDeck()
+        // As the web writes it: the Drive picture's bytes are in the package.
+        deck.pictures.bySource["neutrino-drive:file-9"] = PptxPicture(dataURL: Self.gifDataURL)
 
-        // The `data:` picture is embedded; the `neutrino-drive:` one cannot be until this app can
-        // fetch it, and rides in the model instead.
-        XCTAssertEqual(zip.names.filter { $0.hasPrefix("ppt/media/") }, ["ppt/media/image1.png"])
-        XCTAssertEqual(try XCTUnwrap(zip.text(for: "ppt/slides/slide1.xml"))
-            .components(separatedBy: "<p:pic>").count - 1, 1)
+        for hasModel in [true, false] {
+            var zip = try ZipArchive(data: PptxCodec.encode(deck))
+            if !hasModel { zip.remove(PptxCodec.modelPart) }
+            let opened = try PptxCodec.decode(zip.serialized())
+            XCTAssertEqual(opened, deck)
+
+            let saved = try ZipArchive(data: PptxCodec.encode(opened))
+            XCTAssertTrue(saved.names.contains { $0.hasSuffix(".gif") }, "the picture is gone from the slides")
+        }
+        // And one that was never in the file leaves a place for it, which knows what belongs there.
+        let without = try ZipArchive(data: PptxCodec.encode(richDeck()))
+        XCTAssertEqual(try XCTUnwrap(without.text(for: "ppt/slides/slide1.xml")).components(separatedBy: "<p:pic>").count - 1, 2)
     }
 
     func testTextIsEscapedAndCarriesItsFormatting() throws {
@@ -211,9 +223,72 @@ final class PptxCodecTests: XCTestCase {
         return try PptxCodec.decode(zip.serialized())
     }
 
-    func testWithoutItsModelADeckReadsBackFromItsSlides() throws {
-        let read = try modelLess(richDeck())
+    private func withoutTags(_ deck: SlideDeck) throws -> ZipArchive {
+        var zip = PptxWriter.write(deck)
+        for name in zip.names where name.hasSuffix(".xml") {
+            let text = try XCTUnwrap(zip.text(for: name))
+            zip.set(name, text: text.replacingOccurrences(of: "<p:custDataLst>.*?</p:custDataLst>", with: "",
+                                                          options: .regularExpression))
+        }
+        return zip
+    }
 
+    /// `edit` applied to the first slide, as PowerPoint would leave it.
+    private func edited(_ deck: SlideDeck, _ from: String, _ to: String) throws -> SlideDeck {
+        var zip = PptxWriter.write(deck)
+        let slide = try XCTUnwrap(zip.text(for: "ppt/slides/slide1.xml"))
+        let changed = slide.replacingOccurrences(of: from, with: to)
+        XCTAssertNotEqual(slide, changed)
+        zip.set("ppt/slides/slide1.xml", text: changed)
+        return PptxReader.read(zip)
+    }
+
+    func testAnEditMadeInPowerPointWinsAndTheRestStays() throws {
+        var expected = richDeck()
+        guard case .text(var text) = expected.slides[0].elements[0], case .shape(var shape) = expected.slides[0].elements[1] else {
+            return XCTFail("the fixture changed")
+        }
+        text.content = "Annual <review> & plan\nSecond line"
+        expected.slides[0].elements[0] = .text(text)
+        XCTAssertEqual(try edited(richDeck(), "Quarterly", "Annual"), expected)
+
+        expected = richDeck()
+        shape.stroke = "#ff0000"
+        expected.slides[0].elements[1] = .shape(shape)
+        XCTAssertEqual(try edited(richDeck(), "065F46", "FF0000"), expected)
+    }
+
+    func testEveryTransitionSurvivesOnItsOwn() throws {
+        for transition in [SlideTransition.none, .fade, .dissolve, .slideRight, .slideLeft, .flip, .cube, .gallery,
+                           .pixelate, .cover, .wipe, .zoom] {
+            let deck = SlideDeck(slides: [Slide(transition: transition.rawValue)])
+            XCTAssertEqual(try PptxReader.read(withoutTags(deck)).slides.first?.transition, transition.rawValue)
+        }
+    }
+
+    /// One deck as the web app writes it, made by its `pptxRoundTrip.test.ts`. That test reads the same deck
+    /// as this app writes it: `TEST_RUNNER_FIXTURES=<folder>` on `xcodebuild test` makes the file for it.
+    func testReadsWhatTheWebWrites() throws {
+        let bundle = Bundle(for: Self.self)
+        let pptx = try Data(contentsOf: XCTUnwrap(bundle.url(forResource: "web-deck", withExtension: "pptx")))
+        let json = try Data(contentsOf: XCTUnwrap(bundle.url(forResource: "web-deck", withExtension: "json")))
+        let expected = try JSONDecoder().decode(SlideDeck.self, from: json)
+
+        let read = try PptxCodec.decode(pptx)
+        XCTAssertEqual(read, expected)
+        XCTAssertEqual(try modelLess(read), expected, "and writes it back")
+        XCTAssertEqual(read.pictures.bySource.keys.sorted(), ["neutrino-drive:abc", "neutrino-drive:bg"])
+
+        if let folder = ProcessInfo.processInfo.environment["FIXTURES"] {
+            try PptxWriter.write(read).serialized().write(to: URL(fileURLWithPath: folder).appendingPathComponent("ios-deck.pptx"))
+        }
+    }
+
+    func testWithoutItsModelADeckReadsBackFromItsSlides() throws {
+        XCTAssertEqual(try modelLess(richDeck()), richDeck(), "nothing is lost")
+
+        // The same without our tags: what the slides alone say, which is what PowerPoint shows.
+        let read = try PptxReader.read(withoutTags(richDeck()))
         XCTAssertEqual(read.slides.count, 3)
         let first = try XCTUnwrap(read.slides.first)
         XCTAssertEqual(first.background, .color("#f8fafc"))
@@ -234,7 +309,7 @@ final class PptxCodecTests: XCTestCase {
         XCTAssertEqual(text.frame.w, 80, accuracy: 0.01)
 
         let shapes = first.elements.compactMap(\.shape)
-        XCTAssertEqual(shapes.map(\.shape), ["hexagon", "chevron-l"])
+        XCTAssertEqual(shapes.map(\.shape), ["hexagon", "chevron-l", "rect"], "the last stands in for the embedded sheet")
         XCTAssertEqual(shapes.first?.stroke, "#065f46")
         XCTAssertEqual(shapes.first?.strokeWidth, 3)
 
@@ -255,9 +330,9 @@ final class PptxCodecTests: XCTestCase {
     }
 
     func testAGradientSurvivesTheTripThroughDrawingML() throws {
-        let read = try modelLess(SlideDeck(slides: [
+        let read = try PptxReader.read(withoutTags(SlideDeck(slides: [
             Slide(background: .gradient("linear-gradient(135deg, #667eea 0%, #764ba2 100%)")),
-        ]))
+        ])))
 
         XCTAssertEqual(read.slides.first?.background.value,
                        "linear-gradient(135deg, #667eea 0%, #764ba2 100%)")
