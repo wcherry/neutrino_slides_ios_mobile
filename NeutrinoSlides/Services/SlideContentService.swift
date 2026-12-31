@@ -738,7 +738,7 @@ final class SlideContentService: ObservableObject {
     /// 409 `NO_CONTENT` rather than with zero bytes. Only that code is read as "empty", the way the
     /// web's `driveReadBytes` does it: `CONTENT_MISSING` means the row outlived its blob, which is a
     /// real fault, and opening it as a blank deck would let the next save paper over it.
-    private func fetchEncryptedContent(fileID: String, token: String) async throws -> Data {
+    func fetchEncryptedContent(fileID: String, token: String) async throws -> Data {
         let request = try makeRequest(method: "GET", path: "/api/v1/drive/files/\(fileID)", token: token)
         let (data, response) = try await self.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode == 409,

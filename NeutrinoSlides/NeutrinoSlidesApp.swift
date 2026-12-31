@@ -32,6 +32,7 @@ struct NeutrinoSlidesApp: App {
     @StateObject private var keyVaultService: KeyVaultService
     @StateObject private var driveService: SlidesDriveService
     @StateObject private var contentService: SlideContentService
+    @StateObject private var deckSearch: DeckSearch
     @StateObject private var themeService: SlideThemeService
     @StateObject private var networkMonitor: NetworkMonitor
     @StateObject private var deepLinkRouter: DeepLinkRouter
@@ -58,6 +59,7 @@ struct NeutrinoSlidesApp: App {
         _keyVaultService = StateObject(wrappedValue: KeyVaultService())
         _driveService = StateObject(wrappedValue: SlidesDriveService())
         _contentService = StateObject(wrappedValue: SlideContentService())
+        _deckSearch = StateObject(wrappedValue: DeckSearch())
         _themeService = StateObject(wrappedValue: SlideThemeService())
         _networkMonitor = StateObject(wrappedValue: NetworkMonitor())
         _deepLinkRouter = StateObject(wrappedValue: DeepLinkRouter())
@@ -76,6 +78,7 @@ struct NeutrinoSlidesApp: App {
                 .environmentObject(keyVaultService)
                 .environmentObject(driveService)
                 .environmentObject(contentService)
+                .environmentObject(deckSearch)
                 .environmentObject(themeService)
                 .environmentObject(networkMonitor)
                 .environmentObject(deepLinkRouter)
@@ -106,6 +109,9 @@ struct NeutrinoSlidesApp: App {
         driveService.authService = authService
         driveService.contentService = contentService
         driveService.networkMonitor = networkMonitor
+
+        deckSearch.driveService = driveService
+        deckSearch.contentService = contentService
 
         themeService.authService = authService
         deviceSessionService.authService = authService
@@ -163,6 +169,7 @@ private struct RootView: View {
     @EnvironmentObject private var biometricService: BiometricAuthService
     @EnvironmentObject private var keyVaultService: KeyVaultService
     @EnvironmentObject private var contentService: SlideContentService
+    @EnvironmentObject private var deckSearch: DeckSearch
 
     @State private var showsUnlock = false
     /// Offered once per launch. Somebody who dismissed it gets back through
@@ -205,6 +212,7 @@ private struct RootView: View {
                 // judged against the one that just left — and must not find its presentations.
                 keyVaultService.reset()
                 contentService.offlineCache?.removeAll()
+                deckSearch.forget()
                 return
             }
             // The launch-time refresh in `configure()` is skipped for a signed-out start, so this
