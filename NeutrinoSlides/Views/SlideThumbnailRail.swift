@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 /// narrow beside its canvas.
 struct SlideThumbnailRail: View {
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     // MARK: - Input
 
     let slides: [Slide]
@@ -47,7 +49,7 @@ struct SlideThumbnailRail: View {
             // screen, so this is a no-op in the common case.
             .onChange(of: selectedIndex) { index in
                 guard slides.indices.contains(index) else { return }
-                withAnimation { scroller.scrollTo(slides[index].id, anchor: .center) }
+                withAnimation(reduceMotion ? nil : .default) { scroller.scrollTo(slides[index].id, anchor: .center) }
             }
         }
         .frame(height: 96)

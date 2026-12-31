@@ -1,4 +1,5 @@
 import SwiftUI
+import NeutrinoUI
 
 // MARK: - LayoutGalleryView
 
@@ -278,7 +279,7 @@ struct BackgroundPickerView: View {
                 Text(description)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimitUnlessLarge(2)
             }
         }
     }

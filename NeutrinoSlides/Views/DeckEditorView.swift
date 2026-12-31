@@ -265,6 +265,17 @@ struct DeckEditorView: View {
                                     onActivate: beginTextEditing
                                 )
                                 .frame(width: size.width, height: size.height)
+                                .accessibilityHidden(true)
+                            }
+                        }
+                        // While it is only shown, the slide reads as one text; to edit it, its parts matter.
+                        .accessibilityHidden(model.isEditable)
+                        .overlay {
+                            if model.isEditable {
+                                ElementAccessibilityLayer(slide: slide, selectedID: model.selectedElementID,
+                                                          canvasSize: size,
+                                                          onSelect: { model.select(elementID: $0) },
+                                                          onAction: perform)
                             }
                         }
                 } else {
@@ -319,6 +330,7 @@ struct DeckEditorView: View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 40))
+                .accessibilityHidden(true)
                 .foregroundStyle(.tertiary)
             Text("Couldn\u{2019}t open this presentation")
                 .font(.headline)
@@ -552,6 +564,19 @@ struct DeckEditorView: View {
                        name: draft.handle == nil ? "Move" : "Resize")
         self.draft = nil
         model.saveIfNeeded()
+    }
+
+    /// The same as the gestures do, for ``ElementAccessibilityLayer``.
+    private func perform(_ action: ElementAction, on id: String) {
+        model.select(elementID: id)
+        switch action {
+        case .editText: beginTextEditing(id)
+        case .delete:   perform(.delete)
+        default:
+            guard let frame = model.selectedElement?.frame.flatMap(action.frame(from:)) else { return }
+            model.setFrame(frame, forElement: id, name: [.larger, .smaller].contains(action) ? "Resize" : "Move")
+            model.saveIfNeeded()
+        }
     }
 
     /// Opens the text sheet for `id`, if it is a text box. Called by a double tap on the canvas and
