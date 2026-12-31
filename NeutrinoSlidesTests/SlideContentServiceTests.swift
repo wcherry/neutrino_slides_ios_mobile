@@ -243,6 +243,44 @@ final class SlideContentServiceTests: XCTestCase {
         XCTAssertNil(body["initialContent"], "the server would store it verbatim and unencrypted")
     }
 
+    /// A personal access token's agent, a folder link and a shared folder's owner each need their own
+    /// copy of a new file's key (neutrino#363).
+    func testCreateSealsTheKeyToTheFoldersRecipients() async throws {
+        await FolderKeyRecipients.clearCache()
+        let agent = try XCTUnwrap(Sodium().box.keyPair())
+        let agentKey = Data(agent.publicKey).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        MockURLProtocol.handler = { request in
+            let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/folders/reports/key-recipients") {
+                return (ok, Data(#"{"recipients":[{"recipientId":"pat:t1","kind":"agent","publicKey":"\#(agentKey)","keyVersion":1}]}"#.utf8))
+            }
+            if path.hasSuffix("/key") || path.hasSuffix("/key/share") { return (ok, Data("{}".utf8)) }
+            return (ok, Data("""
+            {"id":"new-1","name":"Plan","folderId":"reports","sizeBytes":0,"mimeType":"\(SlideItem.slideMIME)",
+             "updatedAt":"2026-08-10T12:00:00","contentVersion":1}
+            """.utf8))
+        }
+
+        _ = try await service.createPresentation(name: "Plan", parentID: "reports")
+
+        let paths = MockURLProtocol.requests.map { $0.url?.path ?? "" }
+        let share = try XCTUnwrap(paths.firstIndex(of: "/api/v1/drive/files/new-1/key/share"), "\(paths)")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: MockURLProtocol.bodies[share]) as? [String: Any])
+        XCTAssertEqual(sent["recipientId"] as? String, "pat:t1")
+        let dek = try DriveFileCrypto.openDEK(try XCTUnwrap(sent["encryptedFileKey"] as? String),
+                                              publicKey: agent.publicKey, secretKey: agent.secretKey)
+
+        // The agent's copy opens the file itself.
+        let upload = try XCTUnwrap(paths.firstIndex { $0.hasSuffix("/autosave") })
+        let body = MockURLProtocol.bodies[upload]
+        let start = try XCTUnwrap(body.range(of: Data(DriveFileCrypto.neb1Magic)))
+        let end = try XCTUnwrap(body.range(of: Data("\r\n--".utf8), options: .backwards))
+        XCTAssertNoThrow(try service.decrypt(data: body.subdata(in: start.lowerBound..<end.lowerBound), dek: dek))
+    }
+
     func testANewPresentationIsWrittenAsASealedPackageStraightAway() async throws {
         MockURLProtocol.handler = { request in
             let ok = { (data: Data) in
