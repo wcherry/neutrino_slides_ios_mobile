@@ -35,6 +35,12 @@ enum SlideTransition: String, CaseIterable, Identifiable {
 
     // MARK: - Display
 
+    /// The one to play for someone who has asked for less movement: a cross-fade in place of anything
+    /// that slides, turns or zooms.
+    func calmer(if reduceMotion: Bool) -> SlideTransition {
+        reduceMotion && self != .none ? .fade : self
+    }
+
     var displayName: String {
         switch self {
         case .none:       return "None"
