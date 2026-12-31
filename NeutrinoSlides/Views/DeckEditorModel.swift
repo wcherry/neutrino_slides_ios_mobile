@@ -749,8 +749,8 @@ final class DeckEditorModel: ObservableObject {
 
     // MARK: - Versions
 
-    /// Only the owner may read or restore versions; an editor may still save one.
-    var canSeeVersions: Bool { info?.yourRole == .owner && offlineCopyDate == nil }
+    /// The server shows versions and sharing only to the owner. An editor may still save a version.
+    var isOwner: Bool { info?.yourRole == .owner && offlineCopyDate == nil }
 
     func versions() async throws -> [SlideVersion] {
         try await contentService.versions(of: item.id)

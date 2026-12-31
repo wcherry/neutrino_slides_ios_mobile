@@ -110,6 +110,7 @@ Phase 1 — shipped
 | 9 | Text formatting: the format bar and the format sheet | `ElementFormatBar` |
 | 10 | Design: theme gallery, per-slide background (colour, preset and custom gradients, image URL), transitions, slide master | `ThemeGalleryView`, `BackgroundPickerView` |
 | 12 | Presenter mode: full-screen playback, transitions, speaker notes, auto-advance, idle-timer hold; on an external display (AirPlay, cable) the slide goes to that screen and the device shows a presenter console | `PresenterView`, `ExternalDisplayService` |
+| 13 | Sharing a deck with other accounts, and managing who has access | `ShareSheet.swift`, `SlideContentService+Sharing.swift` |
 | 17 | Version history: save, look through and restore | `VersionHistoryView.swift`, `SlideContentService+Versions.swift` |
 | 22 | `.pptx` as the stored format: open any deck — the web's model when the package carries a trusted one, the slides themselves when it does not — and save a package PowerPoint opens with the model packed beside it | `Deck/OOXML/` (`PptxCodec`, `PptxReader`, `PptxWriter`) |
 | 24 | App lock: Face ID / Touch ID, grace period, app-switcher redaction | `neutrino_shared_ios` |
@@ -123,7 +124,6 @@ Phase 2 — next
 
 | Epic | What | Why it is not in Phase 1 |
 | --- | --- | --- |
-| 13 | Sharing: manage who a deck is shared with, and the share sheet | Phase 1 *honours* roles (a read-only share opens a viewer) but does not grant them |
 | 14 | Search across decks, using the same flattening `Slide.plainText` already does | Needs a local index to be worth having |
 | 15 | Drive image resolution: download, unseal and decrypt `neutrino-drive:<id>` images | A second decrypt path with its own cache; today those images draw a labelled placeholder |
 | 16 | Offline editing: an edit queue and background sync | Recently opened decks already open read-only offline |

@@ -5,8 +5,7 @@ import Foundation
 /// What the signed-in account may do with a document, as reported by `yourRole` on
 /// `GET /api/v1/drive/files/{id}/info`.
 ///
-/// Phase 1 does not grant or manage permissions — that is Phase 4 — but it still has to *honour*
-/// them: a document somebody shared read-only must open in the viewer rather than the editor.
+/// A role is honoured as well as granted: a document somebody shared read-only must open in the viewer rather than the editor.
 enum ShareRole: String, Codable, Hashable, CaseIterable {
     case owner
     case editor
