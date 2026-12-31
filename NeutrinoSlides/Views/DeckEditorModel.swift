@@ -747,6 +747,72 @@ final class DeckEditorModel: ObservableObject {
         await load()
     }
 
+    // MARK: - Versions
+
+    /// Only the owner may read or restore versions; an editor may still save one.
+    var canSeeVersions: Bool { info?.yourRole == .owner && offlineCopyDate == nil }
+
+    func versions() async throws -> [SlideVersion] {
+        try await contentService.versions(of: item.id)
+    }
+
+    func deck(of version: SlideVersion) async throws -> SlideDeck {
+        guard let dek else { throw SlideContentError.notFound }
+        return try await contentService.deck(ofVersion: version.id, fileID: item.id, dek: dek)
+    }
+
+    /// Saves the deck as it is on screen, and keeps it as a version called `label`.
+    func saveVersion(label: String) async {
+        await inSaveChain { [self] in
+            guard let deck, let dek, isEditable, conflict == nil else { return }
+            isSaving = true
+            saveError = nil
+            hasUnsavedChanges = false
+            defer { isSaving = false }
+            do {
+                let saved = try await contentService.saveVersion(
+                    deck, of: item.id, dek: dek, label: label, expectedContentVersion: contentVersion)
+                contentVersion = saved.contentVersion
+                needsInitialEncryption = false
+                previewer?.saved(deck, hasPreview: true)
+                show(notice: "Version saved")
+            } catch SlideContentError.contentVersionConflict(let current) {
+                hasUnsavedChanges = true
+                conflict = ConflictState(serverVersion: current)
+            } catch {
+                hasUnsavedChanges = true
+                saveError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Brings `version` back, and opens it.
+    func restore(_ version: SlideVersion) async throws {
+        // What is on screen is what the history keeps, so it has to be on the server first.
+        await flush()
+        guard !hasUnsavedChanges else { throw VersionError.unsavedChanges }
+        try await contentService.restore(versionID: version.id, fileID: item.id)
+        await reloadAfterConflict()
+    }
+
+    enum VersionError: LocalizedError {
+        case unsavedChanges
+        var errorDescription: String? {
+            "Your latest changes couldn\u{2019}t be saved, so nothing was restored. Try again."
+        }
+    }
+
+    /// Runs `work` when every write before it is done, and holds back those after it.
+    private func inSaveChain(_ work: @escaping @MainActor () async -> Void) async {
+        let previous = saveChain
+        let task = Task {
+            await previous?.value
+            await work()
+        }
+        saveChain = task
+        await task.value
+    }
+
     // MARK: - Conflict resolution
 
     /// Throws away this device's edits and re-reads the server's copy.

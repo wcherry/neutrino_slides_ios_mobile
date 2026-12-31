@@ -42,6 +42,9 @@ struct DeckEditorView: View {
     @State private var showShapes = false
     @State private var showTextFormat = false
     @State private var showPresenter = false
+    @State private var showVersions = false
+    @State private var asksForVersionName = false
+    @State private var versionName = ""
 
     struct Draft: Equatable {
         let elementID: String
@@ -140,6 +143,17 @@ struct DeckEditorView: View {
                     model.setText(committed, forElement: editing.id)
                     model.saveIfNeeded()
                 }
+            }
+            .sheet(isPresented: $showVersions) { VersionHistoryView(model: model) }
+            .alert("Save Version", isPresented: $asksForVersionName) {
+                TextField("Name", text: $versionName)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    let name = versionName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task { await model.saveVersion(label: name) }
+                }
+            } message: {
+                Text("Keeps the presentation as it is now, so you can come back to it.")
             }
             .fullScreenCover(isPresented: $showPresenter) {
                 if let deck = model.deck {
@@ -454,6 +468,21 @@ struct DeckEditorView: View {
                       systemImage: "arrow.uturn.forward")
             }
             .disabled(!model.canRedo)
+        }
+        Section {
+            Button {
+                versionName = ""
+                asksForVersionName = true
+            } label: {
+                Label("Save Version\u{2026}", systemImage: "bookmark")
+            }
+            if model.canSeeVersions {
+                Button {
+                    showVersions = true
+                } label: {
+                    Label("Version History\u{2026}", systemImage: "clock.arrow.circlepath")
+                }
+            }
         }
     }
 
