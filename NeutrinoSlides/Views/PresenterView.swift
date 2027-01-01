@@ -25,6 +25,7 @@ struct PresenterView: View {
     // MARK: - Environment
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var externalDisplay: ExternalDisplayService
 
     // MARK: - State
@@ -109,7 +110,7 @@ struct PresenterView: View {
                     if let slide = currentSlide {
                         SlideCanvasView(slide: slide, theme: deck.theme, size: size)
                             .id(slide.id)
-                            .transition(SlideTransition(stored: slide.transition)
+                            .transition(SlideTransition(stored: slide.transition).calmer(if: reduceMotion)
                                 .presenterTransition(isAdvancing: isAdvancing))
                     }
                 }
@@ -234,10 +235,11 @@ struct PresenterView: View {
     private func go(to target: Int) {
         guard deck.slides.indices.contains(target), target != index else { return }
         isAdvancing = target > index
-        let transition = SlideTransition(stored: deck.slides[target].transition)
+        let transition = SlideTransition(stored: deck.slides[target].transition).calmer(if: reduceMotion)
         withAnimation(.easeInOut(duration: transition.duration)) {
             index = target
         }
+        UIAccessibility.post(notification: .announcement, argument: "Slide \(target + 1) of \(deck.slides.count)")
     }
 
     /// Epic 12 — auto-advance, off by default.

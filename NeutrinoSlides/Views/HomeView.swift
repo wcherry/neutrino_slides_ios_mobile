@@ -1,5 +1,6 @@
 import SwiftUI
 import NeutrinoCore
+import NeutrinoUI
 
 // MARK: - HomeView
 
@@ -46,7 +47,7 @@ struct HomeView: View {
                                 Text(excerpt)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(2)
+                                    .lineLimitUnlessLarge(2)
                             }
                         }
                     }
