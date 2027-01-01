@@ -211,6 +211,16 @@ final class ThemeAndLayoutTests: XCTestCase {
         }
     }
 
+    func testNewTextFollowsTheThemeWhereNobodyChoseAColour() {
+        var deck = SlideDeck(slides: [Slide()], theme: .default, master: .default)
+        XCTAssertEqual(deck.masterForNewText, .default)
+        deck.theme.textColor = "#f9fafb"
+        XCTAssertEqual(deck.masterForNewText.titleColor, "#f9fafb")
+        deck.master?.titleColor = "#ff0000"
+        XCTAssertEqual(deck.masterForNewText.titleColor, "#ff0000")
+        XCTAssertEqual(deck.masterForNewText.bodyColor, "#f9fafb")
+    }
+
     // MARK: - Transitions
 
     func testAnUnknownTransitionPlaysAsFadeWithoutBeingRewritten() {
