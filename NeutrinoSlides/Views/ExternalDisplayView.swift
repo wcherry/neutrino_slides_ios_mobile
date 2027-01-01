@@ -35,6 +35,7 @@ struct ExternalDisplayView: View {
         VStack(spacing: 12) {
             Image(systemName: "play.rectangle")
                 .font(.system(size: 56, weight: .light))
+                .accessibilityHidden(true)
             Text("Neutrino Slides")
                 .font(.title2.weight(.semibold))
             Text("Start a presentation on your device to show it here.")
@@ -59,6 +60,7 @@ private struct ExternalSlideStage: View {
     /// Trails ``ExternalDisplayService/index`` by one animation, so the change can be wrapped in
     /// `withAnimation` here.
     @State private var shownIndex: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
@@ -67,7 +69,7 @@ private struct ExternalSlideStage: View {
                 if let slide = currentSlide {
                     SlideCanvasView(slide: slide, theme: deck.theme, size: size)
                         .id(slide.id)
-                        .transition(SlideTransition(stored: slide.transition)
+                        .transition(SlideTransition(stored: slide.transition).calmer(if: reduceMotion)
                             .presenterTransition(isAdvancing: display.isAdvancing))
                 }
             }
@@ -76,7 +78,7 @@ private struct ExternalSlideStage: View {
         .onAppear { shownIndex = display.index }
         .onChange(of: display.index) { target in
             guard deck.slides.indices.contains(target) else { return }
-            let transition = SlideTransition(stored: deck.slides[target].transition)
+            let transition = SlideTransition(stored: deck.slides[target].transition).calmer(if: reduceMotion)
             withAnimation(.easeInOut(duration: transition.duration)) {
                 shownIndex = target
             }
